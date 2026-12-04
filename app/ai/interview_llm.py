@@ -15,7 +15,7 @@ import json
 import random
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -325,6 +325,7 @@ _REASON_HINT = {
     "too_long": "질문은 한 문장 100자 이내로 쓰세요",
     "banned_topic": "직무와 관계없는 개인 정보를 묻지 마세요",
     "double_question": '한 질문에는 하나만 물으세요("역할과 배운 점은 무엇인가요"처럼 두 가지를 묻지 마세요)',
+    "duplicate": "같은 재료로 같은 subtype 질문을 또 만들지 마세요",
     "bad_material": "material_index는 재료 번호이고 subtype에 맞는 재료(job은 skill·project, experience는 project·activity)여야 합니다",
 }
 _QUOTE_HINT = "(이전 응답은 인용이 답변에 없었습니다. answer_quote는 답변 문장을 한 글자도 바꾸지 말고 그대로 복사하세요.)"
@@ -371,6 +372,9 @@ class InterviewLlm:
         or INTERVIEW_PLAN_FAILED (server failed to start). When the model runs but the document
         questions fail or the time budget runs out, the plan falls back to common questions and
         carries the `document_questions_failed` warning.
+
+        When the model rejected some questions and the document questions fall short, it is
+        asked once more for the missing ones (`_questions`); a failed refill never fails the plan.
         """
         notify = _Notifier(on_progress)
         warnings: list[PlanWarning] = []
@@ -650,11 +654,13 @@ class InterviewLlm:
     ) -> list[PlannedQuestion] | None:
         """Document questions, or None when a call failed after its retry or time ran out.
 
+        A timeout during the refill still returns the questions of the first call.
         The budget covers model start-up too. On timeout the work is cancelled inside the
         `loaded()` block, so llama-server is reaped before this returns.
         """
         started = self._clock()
         notify("loading")
+        kept: list[PlannedQuestion] = []  # first-call questions, safe from a refill timeout
         async with self._llm.loaded() as session:
             try:
                 remaining = self._timeout - (self._clock() - started)
@@ -662,11 +668,13 @@ class InterviewLlm:
                     return None
                 try:
                     return await asyncio.wait_for(
-                        self._work(session, documents, job, composition, notify, started),
+                        self._work(session, documents, job, composition, notify, started, kept),
                         remaining,
                     )
-                except (_GenerationFailed, asyncio.TimeoutError):
+                except _GenerationFailed:
                     return None
+                except asyncio.TimeoutError:
+                    return kept or None
             finally:
                 # Announce cleanup before loaded() terminates the server on exit.
                 notify("cleaning")
@@ -679,6 +687,7 @@ class InterviewLlm:
         composition: Composition,
         notify: _Notifier,
         started: float,
+        kept: list[PlannedQuestion],
     ) -> list[PlannedQuestion]:
         materials = await self._extract(
             session, documents, notify, started + self._timeout * EXTRACT_BUDGET_SHARE
@@ -688,7 +697,9 @@ class InterviewLlm:
         if self._clock() >= started + self._timeout:
             raise _GenerationFailed  # no time left for the question call
         notify("generating")
-        picked = await self._questions(session, job, composition, materials)
+        picked = await self._questions(
+            session, job, composition, materials, kept, notify, started + self._timeout
+        )
         notify("validating")
         return picked
 
@@ -776,15 +787,26 @@ class InterviewLlm:
         job: str | None,
         composition: Composition,
         materials: list[Material],
+        kept: list[PlannedQuestion],
+        notify: _Notifier,
+        deadline: float,
     ) -> list[PlannedQuestion]:
+        """The questions of one call, plus one refill call when rejections left the plan short.
+
+        The refill asks only for the missing counts. It is skipped when nothing was rejected
+        (the materials are simply too few), when no time is left, or when its prompt would not
+        fit. A failed refill keeps the first call's questions. `kept` receives the first call's
+        picks as soon as they exist, so a timeout during the refill (which cancels this
+        coroutine) does not lose them.
+        """
         # Drop the least important (last) materials until the prompt fits the context.
         while True:
-            prompt = _question_prompt(job, composition, materials)
+            prompt = _question_prompt(job, composition.job, composition.experience, materials)
             if await session.count_tokens(prompt) <= PROMPT_TOKEN_BUDGET or len(materials) == 1:
                 break
             materials = materials[:-1]
         used = list(materials)
-        questions: list[PlannedQuestion] = await self._call(
+        questions, reasons = await self._call(
             session,
             prompt,
             question_schema(len(used)),
@@ -792,10 +814,33 @@ class InterviewLlm:
             QUESTION_MAX_TOKENS,
             lambda raw: _parse_questions(raw, used),
         )
-        picked: list[PlannedQuestion] = []
-        for subtype, limit in ((JOB, composition.job), (EXPERIENCE, composition.experience)):
-            picked.extend([q for q in questions if q.subtype == subtype][:limit])
-        return picked
+        limits = ((JOB, composition.job), (EXPERIENCE, composition.experience))
+        picked = _pick(questions, limits)
+        kept[:] = picked
+        missing = [limit - sum(q.subtype == s for q in picked) for s, limit in limits]
+        if not reasons or max(missing) <= 0 or self._clock() >= deadline:
+            return picked
+        hint = "; ".join(_REASON_HINT.get(r, r) for r in dict.fromkeys(reasons))
+        refill_prompt = _question_prompt(
+            job, max(missing[0], 0), max(missing[1], 0), used, picked, hint
+        )
+        if await session.count_tokens(refill_prompt) > PROMPT_TOKEN_BUDGET:
+            return picked
+        notify("generating")
+        try:
+            extra, _ = await self._call(
+                session,
+                refill_prompt,
+                question_schema(len(used)),
+                "questions",
+                QUESTION_MAX_TOKENS,
+                lambda raw: _parse_questions(raw, used, first_number=MAX_GENERATED_QUESTIONS + 1),
+            )
+        except _GenerationFailed:
+            return picked
+        merged = _pick(dedupe_questions([*picked, *extra]), limits)
+        kept[:] = merged
+        return merged
 
 
 # ------------------------------------------------------------------ helpers
@@ -867,14 +912,37 @@ def _material_prompt(label: str, text: str) -> str:
     return f'{MATERIAL_INSTRUCTION}\n<서류 종류="{label}">\n{text}\n</서류>'
 
 
-def _question_prompt(job: str | None, composition: Composition, materials: list[Material]) -> str:
+def _pick(
+    questions: list[PlannedQuestion], limits: Iterable[tuple[str, int]]
+) -> list[PlannedQuestion]:
+    picked: list[PlannedQuestion] = []
+    for subtype, limit in limits:
+        picked.extend([q for q in questions if q.subtype == subtype][:limit])
+    return picked
+
+
+def _question_prompt(
+    job: str | None,
+    job_count: int,
+    experience_count: int,
+    materials: list[Material],
+    already: Sequence[PlannedQuestion] = (),
+    rejection: str = "",
+) -> str:
     listing = "\n".join(
         f"[{i}] ({m.kind}) {m.summary} | 근거: {m.quote}" for i, m in enumerate(materials)
     )
+    refill = ""
+    if already:
+        kept_lines = "\n".join(f"- {q.text}" for q in already)
+        refill = f"\n<이미 만든 질문>\n{kept_lines}\n</이미 만든 질문>\n위 질문과 같은 질문은 다시 만들지 마세요."
+        if rejection:
+            refill += f"\n(이전 질문이 거절되었습니다: {rejection}.)"
     return (
         f"{QUESTION_INSTRUCTION}\n지원 직무: {(job or '').strip() or '지정 없음'}\n"
-        f"요청: job 질문 {composition.job}개, experience 질문 {composition.experience}개\n"
+        f"요청: job 질문 {job_count}개, experience 질문 {experience_count}개\n"
         f"<재료>\n{listing}\n</재료>"
+        f"{refill}"
     )
 
 
@@ -903,12 +971,19 @@ def _clean_intent(intent: Any, subtype: str) -> str:
     return text
 
 
-def _parse_questions(raw: Any, materials: list[Material]) -> list[PlannedQuestion]:
+def _parse_questions(
+    raw: Any, materials: list[Material], first_number: int = 1
+) -> tuple[list[PlannedQuestion], list[str]]:
+    """Valid questions and the reasons the others were rejected (a dropped duplicate is
+    "duplicate"). A reply whose questions were all rejected raises `_Invalid`.
+
+    Ids continue from `first_number`, so a refill's ids never collide with the first call's.
+    """
     if not isinstance(raw, dict) or not isinstance(raw.get("questions"), list):
         raise ValueError("Invalid question response")
     questions: list[PlannedQuestion] = []
     reasons: list[str] = []
-    for n, item in enumerate(raw["questions"], 1):
+    for n, item in enumerate(raw["questions"], first_number):
         subtype, index = item["subtype"], item["material_index"]
         if (
             subtype not in _SUBTYPE_MATERIALS
@@ -932,12 +1007,14 @@ def _parse_questions(raw: Any, materials: list[Material]) -> list[PlannedQuestio
             questions.append(question)
         else:
             reasons.append(reason)
-    questions = dedupe_questions(questions)
+    deduped = dedupe_questions(questions)
+    reasons.extend("duplicate" for _ in range(len(questions) - len(deduped)))
+    questions = deduped
     if raw["questions"] and not questions:
         unique = list(dict.fromkeys(reasons))
         hint = "; ".join(_REASON_HINT.get(r, r) for r in unique)
         raise _Invalid("No question passed validation", f"(이전 질문이 거절되었습니다: {hint}.)")
-    return questions
+    return questions, reasons
 
 
 def _follow_up_prompt(item: ItemRecord, allowed: list[GapType], rule_gaps: list[GapType]) -> str:

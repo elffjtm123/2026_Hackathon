@@ -519,3 +519,94 @@ async def test_exclude_order_is_kept_with_duplicates() -> None:
     ]
     result = await interview.plan([], None, closing, exclude, None)
     assert [q.bank_id for q in result.questions] == ["basic-closing-3"]
+
+
+# ------------------------------------------------------------------ refill after rejection
+
+DOUBLE = question("job", 1, "A는 무엇인가요? B는 무엇인가요?")  # rejected: double question
+FIRST_WITH_REJECTION = {"questions": [DOUBLE, *QUESTIONS["questions"][1:]]}
+REFILL_JOB = {
+    "questions": [question("job", 1, "추론 서버를 운영하면서 가장 신경 쓴 지표는 무엇인가요?")]
+}
+
+
+def document_count(result) -> int:
+    return kinds(result).count("document")
+
+
+async def test_rejected_question_triggers_one_refill_for_the_missing_count() -> None:
+    session = FakeSession({"materials": MATERIALS, "questions": [FIRST_WITH_REJECTION, REFILL_JOB]})
+    interview, _ = make(session)
+    result = await plan(interview)
+    assert session.count("questions") == 2
+    refill = [p for n, p in session.calls if n == "questions"][1]
+    assert "job 질문 1개, experience 질문 0개" in refill
+    assert QUESTIONS["questions"][1]["text"] in refill  # kept questions are listed
+    assert "한 질문에는 하나만" in refill  # the rejection reason is named
+    assert document_count(result) == 4 and result.warnings == []
+    ids = [q.id for q in result.questions]
+    assert len(set(ids)) == len(ids)
+
+
+async def test_short_response_without_rejection_makes_no_second_call() -> None:
+    one = {"questions": QUESTIONS["questions"][:1]}
+    session = FakeSession({"materials": MATERIALS, "questions": one})
+    interview, _ = make(session)
+    result = await plan(interview)
+    assert session.count("questions") == 1
+    assert document_count(result) == 1 and result.warnings == ["few_materials"]
+
+
+async def test_failed_refill_keeps_the_first_questions() -> None:
+    session = FakeSession(
+        {"materials": MATERIALS, "questions": [FIRST_WITH_REJECTION, ValueError("bad")]}
+    )
+    interview, _ = make(session)
+    result = await plan(interview)
+    assert session.count("questions") == 3  # first call plus the refill and its one retry
+    assert document_count(result) == 3 and len(result.questions) == 9
+    assert result.warnings == ["few_materials"]
+
+
+async def test_refill_that_only_repeats_a_kept_question_is_deduped() -> None:
+    repeat = {"questions": [question("job", 0, "데이터 증강 기법은 어떤 것을 비교했나요?")]}
+    # The first response keeps job material 0, so a second job question on it is a duplicate.
+    session = FakeSession({"materials": MATERIALS, "questions": [FIRST_WITH_REJECTION, repeat]})
+    interview, _ = make(session)
+    result = await plan(interview)
+    assert document_count(result) == 3 and len(result.questions) == 9
+    assert result.warnings == ["few_materials"]
+
+
+async def test_timeout_during_the_refill_keeps_the_first_questions() -> None:
+    class SlowRefill(FakeSession):
+        async def complete_json(self, *args, **kwargs):
+            if kwargs.get("schema_name") == "questions" and self.count("questions") == 1:
+                self.calls.append(("questions", ""))
+                await asyncio.sleep(10)
+            return await super().complete_json(*args, **kwargs)
+
+    session = SlowRefill({"materials": MATERIALS, "questions": FIRST_WITH_REJECTION})
+    interview, llm = make(session, timeout_seconds=0.5)
+    result = await plan(interview)
+    assert document_count(result) == 3
+    assert result.warnings == ["few_materials"]  # not document_questions_failed
+    assert llm.entered == llm.exited == 1
+
+
+async def test_refill_is_skipped_when_the_budget_is_spent() -> None:
+    clock = FakeClock()
+
+    class CostlyQuestions(FakeSession):
+        async def complete_json(self, *args, **kwargs):
+            if kwargs.get("schema_name") == "questions":
+                clock.now += 100
+            return await super().complete_json(*args, **kwargs)
+
+    session = CostlyQuestions({"materials": MATERIALS, "questions": FIRST_WITH_REJECTION})
+    interview = InterviewLlm(
+        FakeLlm(session), rng=random.Random(1), timeout_seconds=25, clock=clock
+    )
+    result = await plan(interview)
+    assert session.count("questions") == 1
+    assert document_count(result) == 3 and result.warnings == ["few_materials"]
