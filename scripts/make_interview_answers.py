@@ -4,8 +4,8 @@
 Per sample persona (tests/fixtures/interview/{a_ai_engineer,b_backend,c_frontend}) this writes
 16 kHz mono WAV clips and a `manifest.json` (format: scripts/interview_answers.py) into
 `tests/fixtures/interview/answers/<set>/`: a good answer, a short answer, a generic answer, an
-answer with a 3 s mid-answer pause, no answer, and last one with a 4.6 s pause (longer than the
-4 s silence rule, so the server is expected to advance too early; the rest of that answer is then
+answer with a 3 s mid-answer pause, no answer, and last one with a 5.6 s pause (longer than the
+5 s silence rule, so the server is expected to advance too early; the rest of that answer is then
 spoken during the next question, which is why this clip comes last, after the no-answer one, and
 the next question should be an ordinary answered one: ask 8 questions so the clips cycle). A
 follow-up answer is added for round 2. Ground-truth speech segments come from how the clips are assembled, not from detection.
@@ -47,7 +47,7 @@ ANSWERS_DIR = ROOT / "tests/fixtures/interview/answers"
 LEAD_MS = 300
 TAIL_MS = 500
 SHORT_PAUSE_MS = 3000
-LONG_PAUSE_MS = 4600
+LONG_PAUSE_MS = 5600
 
 
 @dataclass(frozen=True)

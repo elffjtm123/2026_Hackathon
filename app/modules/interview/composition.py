@@ -55,7 +55,7 @@ class TurnRules:
     reading_base_ms: int = 3000
     reading_chars_per_second: int = 7
     reading_max_ms: int = 15000
-    silence_ms: int = 4000
+    silence_ms: int = 5000
     min_answer_ms: int = 10000
     answer_limit_ms: int = 120000
     self_intro_limit_ms: int = 90000

@@ -75,7 +75,7 @@ CHUNK_SAMPLES = 3200  # 200 ms, as the browser's capture worklet sends
 HEADER = struct.Struct(">BBIQQI")
 TOLERANCE_MS = 500  # an utterance counts as part of a speech segment this far outside it
 MIN_ANSWER_MS = 10000  # TurnRules.min_answer_ms
-SILENCE_MS = 4000  # TurnRules.silence_ms
+SILENCE_MS = 5000  # TurnRules.silence_ms
 # An answer shorter than this ends by the minimum answer time, not by the silence rule.
 SHORT_ANSWER_MS = MIN_ANSWER_MS - SILENCE_MS
 BUSY_CODES = {"PRACTICE_ACTIVE", "INTERVIEW_BUSY"}  # transient right after a session ends

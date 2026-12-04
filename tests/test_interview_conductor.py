@@ -44,10 +44,19 @@ def speak(c, start, end, step=500):
     return actions
 
 
+# The timings below are written for a 4 s silence rule; the shipped default is checked in
+# test_interview_domain.
+SILENCE_MS = 4000
+
+
+def rules_with(**overrides):
+    return TurnRules(**{"silence_ms": SILENCE_MS, **overrides})
+
+
 def make(*ids, rules=None, subtypes=None):
     subtypes = subtypes or {}
     qs = [question(i, subtype=subtypes.get(i, "motivation")) for i in ids]
-    return InterviewConductor(qs, rules or TurnRules())
+    return InterviewConductor(qs, rules or rules_with())
 
 
 def test_start_shows_first_question_with_timings():
@@ -83,6 +92,16 @@ def test_silence_advances_after_four_seconds_once_min_answer_time_passed():
         Advanced("q1", "silence"),
         ShowQuestion("q2", TEXT, READING, 120000),
     ]
+
+
+def test_default_rules_let_a_thinking_pause_under_five_seconds_pass():
+    c = make("q1", "q2", rules=TurnRules())
+    c.start(0)
+    speak(c, 4000, 20000)
+    assert c.tick(24900, 0) == []  # a 4.9 s pause mid-answer is not the end of the answer
+    speak(c, 24900, 30000)
+    assert c.tick(34999, 0) == []
+    assert c.tick(35000, 0)[0] == Advanced("q1", "silence")
 
 
 def test_silence_does_not_advance_before_ten_seconds_of_answer_time():
@@ -228,7 +247,7 @@ def test_the_first_showing_still_hides_on_the_first_voiced_frame():
 
 
 def test_replay_minimum_is_a_turn_rule():
-    c = make("q1", rules=TurnRules(replay_min_visible_ms=500))
+    c = make("q1", rules=rules_with(replay_min_visible_ms=500))
     c.start(0)
     c.tick(4000, 0)
     c.on_replay(5000)

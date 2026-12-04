@@ -112,7 +112,7 @@ def test_reading_time_is_three_seconds_plus_chars_over_seven_capped():
 
 def test_turn_rule_defaults_and_answer_limit_for_self_introduction():
     rules = TurnRules()
-    assert rules.silence_ms == 4000
+    assert rules.silence_ms == 5000
     assert rules.min_answer_ms == 10000
     assert rules.no_response_ms == 15000
     assert rules.endpoint_ms == 500

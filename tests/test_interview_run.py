@@ -14,9 +14,12 @@ from app.modules.interview.questions import FinalUtterance, ItemRecord, PlannedQ
 from app.realtime.interview_run import InterviewRun
 
 # 10 characters -> 2000 + 1000 = 3000 ms of reading time.
-RULES = TurnRules(reading_base_ms=2000, reading_chars_per_second=10, stall_allowance_ms=0)
+# Timings in these tests are written for a 4 s silence rule (the default is checked elsewhere).
+RULES = TurnRules(
+    reading_base_ms=2000, reading_chars_per_second=10, stall_allowance_ms=0, silence_ms=4000
+)
 # The default stall allowance (1.5 s), for the tests of the audio-timeline clock.
-LAG_RULES = TurnRules(reading_base_ms=2000, reading_chars_per_second=10)
+LAG_RULES = TurnRules(reading_base_ms=2000, reading_chars_per_second=10, silence_ms=4000)
 TEXT = "가나다라마바사아자차"
 
 
