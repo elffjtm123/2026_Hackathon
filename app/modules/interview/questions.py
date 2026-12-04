@@ -124,14 +124,41 @@ def find_banned_topic(text: str) -> str | None:
     return None
 
 
-def is_double_question(text: str) -> bool:
-    """Heuristic: two or more question marks mean the text asks two things.
+# Nouns a question asks for ("역할", "배운 점"). Two of them joined by 과/와 and both
+# answered by the same ask word means two asks in one question.
+_ASK_NOUN = (
+    r"(?:이유|까닭|사례|과정|역할|기여|작업|행동|노력|배운\s?점|깨달은\s?점|느낀\s?점|계기|기준|결과"
+    r"|성과|방법|어려움|교훈|영향|목표|대처|근거|전략|한계|아쉬운\s?점|개선점|고민)"
+)
+# Short phrases allowed between the join and the second noun ("그 과정에서", "이를 통해").
+_LINKER = r"(?:(?:그|이를\s?통해|그\s?과정에서|새로|그때|직접)\s+){0,2}"
+_ASK_WORD = r"(?:무엇|어떻게|어떤|말씀|설명)"
+_TWO_ASK_NOUNS = re.compile(
+    rf"{_ASK_NOUN}\s?(?:과|와|및|그리고)\s?{_LINKER}{_ASK_NOUN}\s?(?:은|는|을|를|이|가)\s?{_ASK_WORD}"
+)
+# "무엇이며 어떻게 ..." : an interrogative clause joined to a second one, with or without a
+# comma after the connective, and up to three words before the second one
+# ("무엇이며, 그 이유는 무엇인가요").
+_TWO_ASK_CLAUSES = re.compile(
+    r"(?:무엇|어떻게|왜|어떤\s?\S+)(?:이었으며|이었고|였으며|였고|이며|이고),?\s(?:\S+\s){0,3}(?:무엇|어떻게|왜|어떤)"
+)
+_SENTENCE_END = re.compile(r"(?<=[.!])\s+")
 
-    A "~와 ~에 대해 말씀해 주세요" pattern alone is not flagged because it also matches
-    harmless noun phrases ("팀원과 갈등에 대해"); only the question-mark count is used.
-    Known gap: a single question mark asking two things ("A와 B는 무엇인가요?") is not caught.
+
+def is_double_question(text: str) -> bool:
+    """Heuristic: True when the text asks two things at once.
+
+    Two question marks always count. Otherwise only the last sentence is checked (a
+    situational scene may list several facts before the ask), for two patterns:
+    two ask nouns joined by 과/와/및/그리고 that share one ask word ("역할과 배운 점은 무엇인가요"),
+    and two interrogative clauses ("무엇이며 어떻게 결정되었나요").
+    Known limits: the nouns and linkers are fixed lists, so a split ask outside them passes,
+    and "A와 B" with other nouns ("캐시와 인덱스를 비교한 기준") is deliberately not flagged.
     """
-    return len(re.findall(r"[?？]", text)) >= 2
+    if len(re.findall(r"[?？]", text)) >= 2:
+        return True
+    last = _SENTENCE_END.split(text.strip())[-1]
+    return bool(_TWO_ASK_NOUNS.search(last) or _TWO_ASK_CLAUSES.search(last))
 
 
 def validate_material(material: Material, document_text: str) -> str | None:

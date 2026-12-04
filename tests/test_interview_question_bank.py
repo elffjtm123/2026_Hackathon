@@ -11,7 +11,12 @@ from app.modules.interview.question_bank import (
     sample_common,
     to_planned,
 )
-from app.modules.interview.questions import CommonCategory, RubricItem, validate_question
+from app.modules.interview.questions import (
+    CommonCategory,
+    RubricItem,
+    is_double_question,
+    validate_question,
+)
 
 
 def sample(seed=0, *, job=None, exclude=(), composition=None):
@@ -249,7 +254,15 @@ def test_bank_ids_are_unique_and_sources_are_marked():
 def test_every_bank_question_passes_question_validation():
     for q in COMMON_QUESTIONS:
         planned = sample_planned(q)
-        assert validate_question(planned) is None, (q.id, q.text)
+        assert validate_bank_question(q, planned) is None, (q.id, q.text)
+
+
+def validate_bank_question(bank_question, planned):
+    """validate_question, except the user-approved two-part questions may be double_question."""
+    reason = validate_question(planned)
+    if reason == "double_question" and bank_question.id in TWO_PART_EXCEPTIONS:
+        return None
+    return reason
 
 
 def sample_planned(bank_question):
@@ -431,4 +444,11 @@ def test_templated_questions_stay_within_length_limits_with_longest_job_name():
     job = "가" * 200
     for q in COMMON_QUESTIONS:
         planned = to_planned(q, job)
-        assert validate_question(planned) is None, (q.id, len(planned.text))
+        assert validate_bank_question(q, planned) is None, (q.id, len(planned.text))
+
+
+def test_only_documented_two_part_bank_questions_are_flagged_as_double_question():
+    flagged = {q.id for q in COMMON_QUESTIONS if is_double_question(q.text)}
+    # basic-values-2 ("동료와, 반대로 ...") is a contrast between two kinds of coworker, not
+    # an ask-noun pair or two interrogative clauses, so the rule does not catch it.
+    assert flagged == TWO_PART_EXCEPTIONS - {"basic-values-2"}

@@ -212,6 +212,49 @@ def test_double_questions_are_rejected():
     assert validate_question(q) == "double_question"
 
 
+# ruff: noqa: E501  (real quality-run sentences are kept unwrapped)
+SPLIT_ASKS = [
+    "지표 기반 근거 제시로 타당성을 확보한 프로젝트에서 본인이 제안한 기준은 무엇이며 어떻게 결정되었나요?",
+    "검증 데이터를 영상 단위가 아닌 병원 단위로 나누게 된 계기와 그 과정에서 깨달은 점은 무엇인가요?",
+    "서버 추론 방식으로 전환을 주도한 결정 과정과 그 이유는 무엇인가요?",
+    "수십 배 동시 접속 증가 상황에서 DB 응답을 안정적으로 유지하기 위해 본인이 수행한 구체적인 역할과 기여는 무엇인가요?",
+    "쓰기 요청 감소로 집계 불일치를 방지한 프로젝트에서 본인이 직접 수행한 작업과 이를 통해 새로 배운 점은 무엇인가요?",
+    "해외 법인 뱅킹 앱 핵심 기능 구현 과정에서 새로 배운 점과 그 계기는 무엇인가요?",
+    "프로젝트에서 맡은 역할과 그 결과는 무엇인가요?",
+    "그 선택의 이유와 결과를 말씀해 주세요.",
+    "제안한 기준은 무엇이며, 어떻게 결정되었나요?",
+    "핵심 역량은 무엇이며, 그 이유는 무엇인가요?",
+    "서버 추론 방식으로 전환을 주도한 이유는 무엇이며 팀원들과 어떻게 의견을 조율했나요?",
+    "멘토링 과정에서 수강생이 스스로 원인을 찾도록 질문한 구체적인 사례와 그 결과는 무엇인가요?",
+]
+SINGLE_ASKS = [
+    "팀원과 갈등이 있었던 경험 중 가장 어려웠던 하나를 말씀해 주세요.",
+    "캐시와 인덱스를 비교한 기준은 무엇인가요?",
+    "역할과 책임을 나눌 때 가장 중요하게 본 기준은 무엇인가요?",
+    "중복 결제 방지를 위해 트랜잭션과 멱등성 키를 어떻게 활용했나요?",
+    "염색 정규화와 색상 증강 기법을 적용하여 데이터 편차를 해결한 구체적인 과정은 무엇인가요?",
+    "대기열 시스템 설계 시 팀원과 의견 충돌을 어떻게 해결했나요?",
+    "결제 로직을 함수 조합으로 통일하고 공용 타입 라이브러리를 구축한 경험은 코드 재사용성과 빌드 시간 단축에 어떻게 기여했나요?",
+    "분석과 기준 제안은 본인이 했지만 계정 조치는 담당자가 결정했다는 점에 대해 본인이 새로 배운 점은 무엇인가요?",
+    "대기열 시스템 설계 당시 팀원과 의견 충돌 시 어떻게 설득하고 합의를 이끌어냈나요?",
+    "분석과 기준 제안은 본인이 했다면, 최종 계정 조치 결정은 어떻게 이루어졌나요?",
+    "염색 정규화와 색상 증강 기법을 적용하여 데이터 편차를 해결하는 과정에서 검증 데이터 분할 전략은 어떻게 수립했나요?",
+    "모노레포 및 빌드 설정을 구성할 때 고려한 사항은 무엇인가요?",
+    "인턴으로 새 업무를 맡았는데 목표와 기준이 모호하고, 지시한 선배는 종일 회의 중이라 바로 묻기 어렵습니다. 마감은 내일 오전입니다. 어떻게 하시겠습니까?",
+]
+
+
+@pytest.mark.parametrize("text", SPLIT_ASKS)
+def test_single_mark_two_part_questions_are_rejected(text):
+    assert is_double_question(text)
+    assert validate_question(make_question(text, subtype="experience")) == "double_question"
+
+
+@pytest.mark.parametrize("text", SINGLE_ASKS)
+def test_coordinated_nouns_that_ask_one_thing_are_accepted(text):
+    assert not is_double_question(text)
+
+
 def test_empty_question_is_rejected():
     assert validate_question(make_question("  ")) == "empty"
 
