@@ -14,6 +14,7 @@ from scripts import interview_quality_agreement as agreement
 from scripts import interview_quality_followups as followups
 from scripts import interview_quality_questions as questions
 from scripts import interview_quality_stability as stability
+from scripts.experiment_interview import ANSWERS
 from scripts.interview_quality_common import (
     RemoteLlm,
     SeedOffsetLlm,
@@ -439,3 +440,191 @@ async def test_followup_sheet_asks_for_every_candidate_not_just_two_per_set() ->
         {"s": []}, 1, FakeLlm(FakeSession({})), interview, None, max_count=2
     )
     assert interview.max_count == 2
+
+
+# ---------------------------------------------------------------- matched answers
+
+SCORED = [RubricItem.SPECIFICITY, RubricItem.REASONING, RubricItem.LEARNING]
+# allowed gaps for SCORED, in priority order: own_role, learning, reasoning, concrete_example
+
+
+class MatchedInterview:
+    """Plans five scored questions and a closing one; follow-ups claim the gap given per id."""
+
+    def __init__(self, claims: dict[str, GapType] | None = None) -> None:
+        self.claims = claims or {}
+        self.seen_items: list = []
+
+    async def plan(self, documents, job, composition, exclude, progress):
+        qs = [
+            PlannedQuestion(
+                f"doc-{n}", "document", "experience", f"{n}번 질문은?", rubric_items=SCORED
+            )
+            for n in range(1, 6)
+        ]
+        qs.append(PlannedQuestion("closing", "common", "closing", "마지막으로 하실 말씀은?"))
+        return InterviewPlan(qs, [])
+
+    async def follow_ups(self, items, session, *, max_count=None):
+        self.seen_items = items
+        by_id = {i.question.id: i for i in items}
+        return [
+            PlannedQuestion(
+                f"{pid}-f", "follow_up", gap.value, "추가 질문?", parent_id=pid, round=2
+            )
+            for pid, gap in self.claims.items()
+            if pid in by_id
+        ]
+
+
+def answer_session(*answers: str) -> FakeSession:
+    return FakeSession({"followup_answer": [{"answer": a} for a in answers]})
+
+
+async def run_matched(interview, session, **kwargs):
+    answers: list[dict] = []
+    rows = await followups.collect_followup_rows(
+        {"s": []},
+        1,
+        FakeLlm(session),
+        interview,
+        "백엔드 개발자",
+        answers_out=answers,
+        **kwargs,
+    )
+    return rows, answers
+
+
+async def test_matched_answers_cycle_styles_and_rotate_planted_gaps_over_scored_questions() -> None:
+    interview = MatchedInterview()
+    session = answer_session("a1", "a2", "a3", "a5")
+    _, answers = await run_matched(interview, session)
+    assert [(a["question_id"], a["style"], a["planted_gap"]) for a in answers] == [
+        ("doc-1", "missing", "own_role"),
+        ("doc-2", "missing", "learning"),
+        ("doc-3", "complete", ""),
+        ("doc-4", "generic", ""),
+        ("doc-5", "missing", "reasoning"),  # third missing answer: allowed[2]
+    ]
+    assert session.count("followup_answer") == 4  # generic reuses the fixed text
+    prompts = [p for _, p in session.calls]
+    label = followups.GAP_LABEL
+    assert label[GapType.OWN_ROLE] in prompts[0] and label[GapType.LEARNING] in prompts[1]
+    assert all(label[g] in prompts[2] for g in (GapType.OWN_ROLE, GapType.CONCRETE_EXAMPLE))
+    assert [a["answer"] for a in answers][:3] == ["a1", "a2", "a3"]
+    # the closing question is not generated; it still gets an answer so follow_ups input is valid
+    texts = {i.question.id: i.transcript for i in interview.seen_items}
+    assert set(texts) == {"doc-1", "doc-2", "doc-3", "doc-4", "doc-5", "closing"}
+    assert texts["doc-4"] == ANSWERS["generic"]
+
+
+def test_gap_hit_is_y_n_or_empty() -> None:
+    qs = [
+        PlannedQuestion("q1", "document", "experience", "질문 하나", rubric_items=SCORED),
+        PlannedQuestion("q2", "document", "experience", "질문 둘", rubric_items=SCORED),
+    ]
+    items = [answer_item(q, "답변입니다 " * 3) for q in qs]
+    fus = [
+        PlannedQuestion("a", "follow_up", "own_role", "x", parent_id="q1", round=2),
+        PlannedQuestion("b", "follow_up", "learning", "x", parent_id="q1", round=2),
+        PlannedQuestion("c", "follow_up", "learning", "x", parent_id="q2", round=2),
+    ]
+    rows = followups.build_followup_rows(
+        "s",
+        0,
+        items,
+        {"q1": "missing", "q2": "complete"},
+        fus,
+        planted={"q1": "own_role"},
+    )
+    assert [(r["planted_gap"], r["gap_hit"]) for r in rows] == [
+        ("own_role", "Y"),
+        ("own_role", "N"),
+        ("", ""),
+    ]
+
+
+async def test_cached_answers_are_reused_without_calling_the_model() -> None:
+    first_session = answer_session("a1", "a2", "a3", "a5")
+    _, saved = await run_matched(MatchedInterview(), first_session)
+    # drop the cached answer of doc-3: only that question is generated again
+    cached = [a for a in saved if a["question_id"] != "doc-3"]
+    session = answer_session("new complete")
+    _, answers = await run_matched(MatchedInterview(), session, cached_answers=cached)
+    assert session.count("followup_answer") == 1
+    assert [a["answer"] for a in answers] == ["a1", "a2", "new complete", ANSWERS["generic"], "a5"]
+    _, again = await run_matched(MatchedInterview(), answer_session(), cached_answers=answers)
+    assert [a["answer"] for a in again] == [a["answer"] for a in answers]
+
+
+async def test_empty_model_answer_is_retried_then_falls_back_without_stopping_the_run() -> None:
+    session = answer_session("", "다시 쓴 답변", "", "", "a3", "a5")
+    interview = MatchedInterview({"doc-2": GapType.OWN_ROLE})
+    rows, answers = await run_matched(interview, session)
+    assert answers[0]["style"] == "missing" and answers[0]["answer"] == "다시 쓴 답변"
+    assert session.seeds[:2] == [42, 43]  # retry uses another seed
+    assert (answers[1]["style"], answers[1]["answer"]) == ("fallback", ANSWERS["good"])
+    assert answers[1]["planted_gap"] == ""  # nothing was deliberately left out
+    assert [r["answer_style"] for r in rows] == ["fallback"]
+    assert rows[0]["gap_hit"] == ""
+
+
+async def test_fixed_answer_source_keeps_the_old_style_cycle_and_never_calls_the_model() -> None:
+    session = FakeSession({})
+    interview = MatchedInterview({"doc-1": GapType.OWN_ROLE, "doc-2": GapType.OWN_ROLE})
+    rows, answers = await run_matched(interview, session, answer_source="fixed")
+    assert session.calls == [] and answers == []
+    assert [(r["answer_style"], r["answer"], r["planted_gap"]) for r in rows] == [
+        ("good", ANSWERS["good"], ""),
+        ("generic", ANSWERS["generic"], ""),
+    ]
+
+
+def test_summary_counts_follow_ups_and_gap_hits_per_answer_style() -> None:
+    answers = [
+        {
+            "set": "s",
+            "question_id": "q1",
+            "style": "missing",
+            "planted_gap": "own_role",
+            "allowed_gaps": ["own_role"],
+        },
+        {
+            "set": "s",
+            "question_id": "q2",
+            "style": "missing",
+            "planted_gap": "learning",
+            "allowed_gaps": ["learning"],
+        },
+        {
+            "set": "s",
+            "question_id": "q3",
+            "style": "complete",
+            "planted_gap": "",
+            "allowed_gaps": ["own_role"],
+        },
+        {
+            "set": "s",
+            "question_id": "q4",
+            "style": "complete",
+            "planted_gap": "",
+            "allowed_gaps": [],
+        },
+        {
+            "set": "s",
+            "question_id": "q5",
+            "style": "generic",
+            "planted_gap": "",
+            "allowed_gaps": ["own_role"],
+        },
+    ]
+    rows = [
+        {"set": "s", "run": 0, "parent_id": "q1", "gap_hit": "Y"},
+        {"set": "s", "run": 0, "parent_id": "q3", "gap_hit": ""},
+        {"set": "s", "run": 1, "parent_id": "q2", "gap_hit": "N"},  # repeats are not counted
+    ]
+    assert followups.summarize_followups(rows, answers) == {
+        "missing": {"answers": 2, "eligible": 2, "with_follow_up": 1, "gap_hit": 1},
+        "complete": {"answers": 2, "eligible": 1, "with_follow_up": 1},
+        "generic": {"answers": 1, "eligible": 1, "with_follow_up": 0},
+    }
