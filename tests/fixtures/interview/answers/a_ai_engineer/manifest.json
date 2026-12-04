@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "clips": [
+    {
+      "id": "good",
+      "kind": "good",
+      "file": "good.wav",
+      "slot": 0,
+      "role": "main",
+      "expected_reason": "silence",
+      "text": "대학원 연구실에서 음성 인식 모델을 개선하는 프로젝트를 맡았습니다. 학습 데이터에 잡음이 많아 인식 오류가 높았는데, 제가 오류 사례를 직접 분류해서 잡음 유형별로 데이터를 다시 모았습니다. 그 결과 오류율을 열두 퍼센트에서 아홉 퍼센트로 줄였고, 이 일로 모델을 바꾸기 전에 데이터부터 살펴봐야 한다는 것을 배웠습니다.",
+      "duration_ms": 23620,
+      "speech_segments_ms": [
+        [
+          300,
+          23120
+        ]
+      ]
+    },
+    {
+      "id": "short",
+      "kind": "short",
+      "file": "short.wav",
+      "slot": 1,
+      "role": "main",
+      "expected_reason": "silence",
+      "text": "네, 열심히 하겠습니다.",
+      "duration_ms": 2500,
+      "speech_segments_ms": [
+        [
+          300,
+          2000
+        ]
+      ]
+    },
+    {
+      "id": "generic",
+      "kind": "generic",
+      "file": "generic.wav",
+      "slot": 2,
+      "role": "main",
+      "expected_reason": "silence",
+      "text": "저는 항상 책임감을 가지고 열심히 하는 편입니다. 팀 프로젝트에서도 서로 소통을 많이 했고 좋은 결과를 얻었습니다. 앞으로도 성실하게 배우면서 일하고 싶습니다.",
+      "duration_ms": 12300,
+      "speech_segments_ms": [
+        [
+          300,
+          11800
+        ]
+      ]
+    },
+    {
+      "id": "pause",
+      "kind": "pause",
+      "file": "pause.wav",
+      "slot": 3,
+      "role": "main",
+      "expected_reason": "silence",
+      "text": "추천 모델의 응답이 느려지는 문제를 맡았습니다. 병목이 어디인지 먼저 측정해 보았습니다. 측정해 보니 전처리 단계가 전체 시간의 절반이었고, 이 부분을 미리 계산해 두는 방식으로 바꿔서 응답 시간을 반으로 줄였습니다.",
+      "duration_ms": 19120,
+      "speech_segments_ms": [
+        [
+          300,
+          6660
+        ],
+        [
+          9660,
+          18620
+        ]
+      ]
+    },
+    {
+      "id": "none",
+      "kind": "none",
+      "file": null,
+      "slot": 4,
+      "role": "main",
+      "expected_reason": "no_response",
+      "text": ""
+    },
+    {
+      "id": "pause_long",
+      "kind": "pause_long",
+      "file": "pause_long.wav",
+      "slot": 5,
+      "role": "main",
+      "expected_reason": "silence",
+      "text": "추천 모델의 응답이 느려지는 문제를 맡았습니다. 병목이 어디인지 먼저 측정해 보았습니다. 측정해 보니 전처리 단계가 전체 시간의 절반이었고, 이 부분을 미리 계산해 두는 방식으로 바꿔서 응답 시간을 반으로 줄였습니다.",
+      "expect_premature": true,
+      "duration_ms": 20720,
+      "speech_segments_ms": [
+        [
+          300,
+          6660
+        ],
+        [
+          11260,
+          20220
+        ]
+      ]
+    },
+    {
+      "id": "follow_up",
+      "kind": "good",
+      "file": "follow_up.wav",
+      "slot": null,
+      "role": "follow_up",
+      "expected_reason": "silence",
+      "text": "그 프로젝트에서 평가는 검증 데이터 이천 건으로 했고, 이전 모델과 같은 기준으로 비교해서 오류율이 줄어든 것을 확인했습니다.",
+      "duration_ms": 9360,
+      "speech_segments_ms": [
+        [
+          300,
+          8860
+        ]
+      ]
+    }
+  ]
+}
