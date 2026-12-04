@@ -54,14 +54,22 @@ function PulseReference({signals}:{signals:SessionSignals}){
     <p className="affect-note">카메라 맥박 추정은 정확도가 검증되지 않았습니다. 목소리 활성도 계산에 쓰지 않고, 화면에서만 보여 주며 JSON 내려받기에도 넣지 않습니다.</p></div>;
 }
 
-export function SessionInsights({summary,signals,scriptless=false}: {summary:PracticeSummary;signals:SessionSignals;scriptless?:boolean}){
+// `interview` (interview result screen, computed by the page) turns the dialog into answer evaluation plus
+// a short delivery part. It stays closed until `openKey` appears or changes, and the button reopens it.
+export type InterviewFeedbackProps={answer:{strengths:string[];improvements:string[];nextGoals:string[]}|null;note:string|null;openKey:string|null};
+export function SessionInsights({summary,signals,scriptless=false,interview}: {summary:PracticeSummary;signals:SessionSignals;scriptless?:boolean;interview?:InterviewFeedbackProps}){
   const dialog=useRef<HTMLDialogElement>(null);
   const analysis=useMemo(()=>analyzeActivation(signals,summary.deliveryMetrics),[signals,summary.deliveryMetrics]);
-  const coaching=useMemo(()=>coachingFor(summary,{scriptless}),[summary,scriptless]);
+  const interviewMode=interview!==undefined;
+  const coaching=useMemo(()=>{const c=coachingFor(summary,{scriptless});
+    return interviewMode?{strengths:c.strengths.slice(0,2),improvements:c.improvements.slice(0,2),nextPractice:c.nextPractice.slice(0,2)}:c;},[summary,scriptless,interviewMode]);
   const [selected,setSelected]=useState<number|null>(null);
   const point=selected===null?null:analysis.points[selected];
   const enough=analysis.status==='ok';
-  useEffect(()=>{const node=dialog.current;node?.showModal();return()=>node?.close();},[summary.sessionId]);
+  // One effect for both modes: a presentation opens per session, an interview per settled outcome.
+  // A re-run after the cleanup (StrictMode) reopens it, and the guard keeps an open dialog as it is.
+  const openKey=interview?interview.openKey:summary.sessionId;
+  useEffect(()=>{const node=dialog.current;if(openKey&&node&&!node.open)node.showModal();return()=>node?.close();},[openKey]);
   const percent=(v:number|null)=>v===null?'—':`${v>=0?'+':''}${Math.round(v*100)}%`;
   const signed=(v:number|null,unit:string)=>v===null?'—':`${v>=0?'+':''}${v.toFixed(1)} ${unit}`;
   return <section className="session-insights" aria-label="목소리 활성도와 최종 피드백">
@@ -91,12 +99,26 @@ export function SessionInsights({summary,signals,scriptless=false}: {summary:Pra
       <button className="secondary-button" onClick={()=>setSelected(null)}>전체 평균 보기</button></details>}
     <dialog ref={dialog} className="coaching-dialog" aria-label="세션 종료 최종 피드백">
       <header><h2>이번 연습의 최종 피드백</h2><button className="secondary-button" autoFocus onClick={()=>dialog.current?.close()}>닫기</button></header>
+      {interview?<>
+        {interview.answer&&<section className="coaching-answer" aria-label="답변 평가"><p className="coaching-section"><strong>답변 평가</strong></p>
+          {interview.answer.strengths.length>0&&<div className="coaching-strength"><h3>잘한 점</h3><ul>{interview.answer.strengths.map(v=><li key={v}>{v}</li>)}</ul></div>}
+          {interview.answer.improvements.length>0&&<div><h3>고칠 점</h3><ul>{interview.answer.improvements.map(v=><li key={v}>{v}</li>)}</ul></div>}
+          {interview.answer.nextGoals.length>0&&<div className="coaching-next"><h3>다음 연습 목표</h3><ol>{interview.answer.nextGoals.map(v=><li key={v}>{v}</li>)}</ol></div>}</section>}
+        {interview.note&&<p className="affect-note" role="status">{interview.note}</p>}
+        <p className="coaching-section"><strong>말하기 분석</strong> <small>시선·속도·습관어, 라운드 휴식 제외</small></p>
+        <p>목소리 활성도: <strong>{analysis.label}</strong> <small>실험적 규칙, 비교 {analysis.comparedCount}구간</small></p>
+        {coaching.strengths.length>0&&<div><h3>말하기에서 좋았던 점</h3><ul>{coaching.strengths.map(v=><li key={v}>{v}</li>)}</ul></div>}
+        {coaching.improvements.length>0&&<div><h3>말하기에서 확인할 점</h3><ul>{coaching.improvements.map(v=><li key={v}>{v}</li>)}</ul></div>}
+        <div><h3>말하기 연습 목표</h3><ol>{coaching.nextPractice.map(v=><li key={v}>{v}</li>)}</ol></div>
+        <p className="affect-note">속도 범위와 시선 비율 기준은 서비스의 초기 설정입니다. 목소리 활성도는 말하기 참고 지표이며 답변 평가나 면접 점수가 아닙니다.</p></>
+      :<>
       <p>목소리 활성도: <strong>{analysis.label}</strong> <small>실험적 규칙, 비교 {analysis.comparedCount}구간</small></p>
       <p className="coaching-intro">시선·속도·습관어의 실제 분석 결과를 기준으로 다음 연습에서 바꿀 행동을 정리했습니다.</p>
       {coaching.strengths.length>0&&<div className="coaching-strength"><h3>잘된 점</h3><ul>{coaching.strengths.map(v=><li key={v}>{v}</li>)}</ul></div>}
       {coaching.improvements.length>0&&<div><h3>확인할 점</h3><ul>{coaching.improvements.map(v=><li key={v}>{v}</li>)}</ul></div>}
       <div className="coaching-next"><h3>다음 연습 목표</h3><ol>{coaching.nextPractice.map(v=><li key={v}>{v}</li>)}</ol></div>
       <p className="affect-note">속도 범위와 시선 비율 기준은 서비스의 초기 설정입니다. 목소리 활성도는 발표 평가나 사람의 능력 판정에 반영하지 않습니다.</p>
+      </>}
       <button className="primary-button" onClick={()=>dialog.current?.close()}>구간별 결과 확인하기</button>
     </dialog>
   </section>;

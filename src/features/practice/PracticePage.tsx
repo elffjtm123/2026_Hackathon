@@ -21,6 +21,7 @@ import {InterviewSetup} from '../interview/InterviewSetup';
 import {StoredResultView} from '../interview/StoredResultView';
 import {canReplay, interviewScreen} from '../interview/interviewState';
 import {browserStorage, deleteResult, loadResults, type StoredResult} from '../interview/storage';
+import {finalFeedbackModel, finalFeedbackOpenKey} from '../interview/finalFeedback';
 import {useInterviewResult} from '../interview/useInterviewResult';
 import {useInterviewRun} from '../interview/useInterviewRun';
 import {useInterviewSetup} from '../interview/useInterviewSetup';
@@ -229,7 +230,7 @@ export function PracticePage({onActivityChange}: {onActivityChange?: (busy: bool
           </section>
         </> : prepare}
 
-        {interview && !showSetup && interviewReport && session.summary && signals.recorded ? <SessionInsights summary={session.summary} signals={signals.recorded} scriptless /> : null}
+        {interview && !showSetup && interviewReport && session.summary && signals.recorded ? <SessionInsights summary={session.summary} signals={signals.recorded} scriptless interview={{...finalFeedbackModel(interviewResult.evaluation.state), openKey: finalFeedbackOpenKey({sessionId: session.summary.sessionId, status: interviewResult.evaluation.state.status})}} /> : null}
       </div>
     </main>
     </>
