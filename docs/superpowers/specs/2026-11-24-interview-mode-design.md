@@ -19,7 +19,7 @@
 | 용어 | 뜻 |
 |---|---|
 | 면접(interview) | 질문 생성부터 평가까지의 한 번. `interview_id`로 구별하며 실시간 세션 하나와 대응한다 |
-| 면접 계획(plan) | 면접 전에 정해진 질문 목록과 구성. 생성 후 사용자가 고르고 순서를 바꾼 결과 |
+| 면접 계획(plan) | 면접 전에 정해진 질문 목록과 구성. 사용자는 면접 전에 질문 목록을 보지 못하고, 만든 질문을 정해진 순서대로 모두 쓴다 |
 | 질문 항목(item) | 질문 1개와 그 답변·시간·넘김 이유·평가를 묶은 단위. 추가 질문은 부모 항목에 딸린 항목 |
 | 재료(material) | 서류에서 뽑은 질문 근거. 원문 인용(`quote`)이 서류에 실제로 있어야 한다 |
 | 라운드(round) | 1라운드는 본 질문, 2라운드는 추가 질문. 같은 세션 안에서 진행한다 |
@@ -38,7 +38,7 @@
   사용자 수정 + 직무 입력
   질문 생성 ──POST /interview/plans (NDJSON 진행)──▶ interview_id + 질문 목록
              (생성 모델 로딩 → 재료 추출 → 질문 생성 → 생성 모델 정리, 서류 텍스트 폐기)
-  질문 고르기·순서 바꾸기
+  "질문 N개 준비됨"만 표시(질문 목록은 보여 주지 않음) (2026-12-04 사용자 결정: 면접 전에 질문 목록을 볼 수 없게 한다. 미리 보면 답을 준비해 버려 실제 면접 연습이 되지 않는다)
 
 [면접 화면]  WebSocket(practice-demo, v2)
   session.start {mode: interview, interview: {interview_id, question_ids}}
@@ -234,6 +234,7 @@ class InterviewStore:
   - 그 밖에는 `reserve_offline("interview_evaluation")` 뒤 `LocalLlm.loaded()`를 한 번 열어 전체를 평가하고, llama-server 정리가 끝난 뒤에 예약을 푼다. 클라이언트 연결이 끊기거나 `DELETE`가 오면 취소하고 같은 순서로 정리한다.
   - 평가 제한 시간은 `interview_evaluation_timeout_seconds`(기본 600초, 모델이 준비된 뒤부터 센다). 넘으면 남은 질문은 `failed`, 경고 `evaluation_timeout`으로 결과를 만든다.
 - 텍스트를 찾지 못한 파일(스캔 PDF 등)은 오류가 아니라 `text=""`와 `no_text` 경고로 돌려준다.
+- 개발용 고정 질문: `INTERVIEW_FIXED_QUESTIONS_PATH`(개발 환경에서만 허용, 빈 값은 꺼짐)에 JSON 파일을 지정하면 `POST /interview/plans`가 모델을 부르지 않고 그 파일의 질문을 파일 순서대로 계획으로 만든다. 서류·직무·제외 목록은 무시하고, 파일은 요청마다 다시 읽는다. 파일이 잘못되면 `INTERVIEW_PLAN_FAILED`(503). 준비한 답변으로 실사용 확인이나 데모를 반복할 때 쓴다.
 - 알려진 한계: 2MB를 넘는 PDF 개체(Form XObject) 안의 글자는 경고 없이 빠진다. 디자인 도구로 만든 포트폴리오에서 실제로 문제가 되면 상한을 다시 정한다.
 
 ### 5.2 세션 시작
@@ -241,10 +242,10 @@ class InterviewStore:
 `SessionStartData`에 면접 필드를 더한다.
 
 ```json
-{"mode": "interview", "interview": {"interview_id": "…", "question_ids": ["q1", "q3", "q2"]}}
+{"mode": "interview", "interview": {"interview_id": "…", "question_ids": ["q1", "q2", "q3"]}}
 ```
 
-- `question_ids`는 계획의 질문 중 사용자가 고른 것과 그 순서다. 계획에 없는 ID나 빈 목록은 `INVALID_SETTINGS`.
+- `question_ids`는 서버가 받은 순서대로 진행한다. 화면은 계획의 모든 질문을 계획 순서대로 보낸다(사용자는 면접 전에 질문을 보지 못한다). 서버는 일부만 보내도 받는다. 계획에 없는 ID나 빈 목록은 `INVALID_SETTINGS`.
 - 면접 필드가 없는 `mode: "interview"`는 지금처럼 질문 없는 면접(받아쓰기·음성·시선만)으로 둔다.
 
 ### 5.3 서버 → 클라이언트 이벤트 (프로토콜 2, `module: "system"`)
@@ -331,7 +332,7 @@ class InterviewEvaluation:
 | 면접 API | `src/features/interview/api.ts` | 서류 업로드, 계획 생성·평가 NDJSON 읽기, 취소 |
 | 면접 기록 | `src/features/interview/storage.ts` | localStorage 읽기·쓰기, 제외 ID 계산 |
 | 면접 진행 상태 | `src/features/interview/interviewState.ts` | `interview.*` 이벤트를 화면 상태로 바꾸는 순수 함수(리듀서) |
-| 준비 화면 | `src/features/interview/InterviewSetup.tsx` | 업로드, 추출 결과 편집, 직무 입력, 생성 진행, 질문 고르기 |
+| 준비 화면 | `src/features/interview/InterviewSetup.tsx` | 업로드, 추출 결과 편집, 직무 입력, 생성 진행, 준비 완료(질문 수만 표시) |
 | 진행 화면 | `InterviewContent.tsx` 수정 | 질문 표시·숨김(서버 이벤트 기준), 다시 보기 버튼, 남은 시간·질문 수, 라운드 휴식 화면 |
 | 결과 화면 | `src/features/interview/InterviewReport.tsx` | 종합 피드백, 질문별 카드(추가 질문은 부모 카드 안), 평가 진행 표시, 기존 음성·시선 결과 |
 

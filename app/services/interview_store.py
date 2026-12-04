@@ -84,7 +84,8 @@ class InterviewStore:
     def attach_session(
         self, interview_id: str, session_id: UUID, question_ids: list[str]
     ) -> list[PlannedQuestion]:
-        """Bind a realtime session to the chosen questions; returns them in the user's order.
+        """Bind a realtime session to the chosen questions; returns them in the given order
+        (the client sends all plan questions in plan order; a subset is still accepted).
 
         Validates everything before changing anything, so a rejected attempt leaves the plan
         usable. A plan belongs to one session only, even after that session has ended.

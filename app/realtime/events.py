@@ -41,7 +41,8 @@ class ModuleStatus(BaseModel):
 
 
 class InterviewStartData(BaseModel):
-    """The plan and the questions the user picked, in the order to ask them."""
+    """The plan and the question ids to ask, in order (the client sends all plan questions in plan
+    order; a subset is accepted in the given order)."""
 
     interview_id: str = Field(min_length=1, max_length=64)
     question_ids: list[str] = Field(min_length=1, max_length=50)

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Any
 
@@ -20,12 +21,15 @@ from app.modules.interview.documents import (
     DocumentText,
 )
 from app.modules.interview.evaluation import InterviewEvaluation
+from app.modules.interview.fixed_questions import FixedQuestionsError, load_fixed_plan
 from app.schemas.interview import (
     InterviewDocumentOut,
     InterviewEvaluationOut,
     InterviewPlanOut,
     InterviewPlanRequest,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["interview"])
 
@@ -211,10 +215,18 @@ async def _make_plan(
     on_progress: Callable[[dict[str, Any]], None] | None,
 ) -> dict[str, Any]:
     state = request.app.state
+    fixed_path = state.settings.interview_fixed_questions_path
     try:
-        plan = await state.interview_llm.plan(
-            documents, payload.job, Composition(), payload.exclude_common_ids, on_progress
-        )
+        if fixed_path is not None:
+            # Development pin: read on every request so the file can be edited between runs.
+            plan = load_fixed_plan(fixed_path)
+        else:
+            plan = await state.interview_llm.plan(
+                documents, payload.job, Composition(), payload.exclude_common_ids, on_progress
+            )
+    except FixedQuestionsError as exc:
+        logger.warning("Fixed interview questions rejected: %s", exc)
+        raise AppError("INTERVIEW_PLAN_FAILED", _PLAN_FAILED, 503) from exc
     except AppError:
         raise
     except Exception as exc:

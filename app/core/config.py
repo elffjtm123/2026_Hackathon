@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
@@ -101,9 +102,22 @@ class Settings(BaseSettings):
     min_time_limit_seconds: int = 30
     max_time_limit_seconds: int = 3_600
 
+    # Development only: pin the interview questions to this JSON file (see
+    # app/modules/interview/fixed_questions.py). Rejected outside development so a stray env
+    # var cannot silently pin questions in production.
+    interview_fixed_questions_path: Path | None = None
+
     turn_url: str | None = None
     turn_username: str | None = None
     turn_credential: str | None = None
+
+    @field_validator("interview_fixed_questions_path", mode="before")
+    @classmethod
+    def empty_fixed_questions_path_is_off(cls, value: object) -> object:
+        # `INTERVIEW_FIXED_QUESTIONS_PATH=` (as in .env.example) means unset, not the path ".".
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("jwt_secret")
     @classmethod
@@ -112,6 +126,14 @@ class Settings(BaseSettings):
         if len(value) < 16:
             raise ValueError("JWT_SECRET must contain at least 16 characters")
         return value
+
+    @model_validator(mode="after")
+    def fixed_questions_only_in_development(self) -> "Settings":
+        if self.interview_fixed_questions_path is not None and self.app_env != "development":
+            raise ValueError(
+                "INTERVIEW_FIXED_QUESTIONS_PATH is only allowed when APP_ENV=development"
+            )
+        return self
 
     @model_validator(mode="after")
     def require_production_secret(self) -> "Settings":

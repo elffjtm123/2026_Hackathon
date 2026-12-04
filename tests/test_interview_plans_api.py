@@ -339,3 +339,97 @@ async def test_disconnect_reaps_before_releasing_the_reservation(client, stream)
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
     assert len(client.app.state.interview_store) == 0
+
+
+# ------------------------------------------------------------ fixed questions (development)
+
+
+def _fixed_file(tmp_path, questions=None):
+    path = tmp_path / "fixed.json"
+    questions = questions or [
+        {
+            "kind": "common",
+            "subtype": "motivation",
+            "text": "지원 동기는?",
+            "intent": "동기",
+            "rubric_items": ["understanding"],
+        },
+        {
+            "kind": "common",
+            "subtype": "closing",
+            "text": "마지막으로 하실 말씀은?",
+            "intent": "",
+            "rubric_items": [],
+        },
+    ]
+    path.write_text(json.dumps({"questions": questions}, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def test_fixed_questions_skip_generator_and_keep_order(client, fake, tmp_path) -> None:
+    client.app.state.settings.interview_fixed_questions_path = _fixed_file(tmp_path)
+    response = client.post(URL, headers=ORIGIN, json=BODY)
+    assert response.status_code == 200
+    body = response.json()
+    assert [q["text"] for q in body["questions"]] == ["지원 동기는?", "마지막으로 하실 말씀은?"]
+    assert body["questions"][1]["rubric_items"] == []
+    assert body["warnings"] == []
+    assert fake.calls == []
+    assert client.app.state.interview_store.get(body["interview_id"]) is not None
+
+
+def test_fixed_questions_ndjson_ends_with_one_complete_frame(client, fake, tmp_path) -> None:
+    client.app.state.settings.interview_fixed_questions_path = _fixed_file(tmp_path)
+    response = client.post(URL, headers=NDJSON, json=BODY)
+    frames = ndjson_lines(response)
+    assert [f["event"] for f in frames].count("complete") == 1
+    assert frames[-1]["event"] == "complete"
+    assert len(frames[-1]["data"]["questions"]) == 2
+    assert fake.calls == []
+
+
+def test_fixed_questions_file_is_read_on_each_request(client, fake, tmp_path) -> None:
+    path = _fixed_file(tmp_path)
+    client.app.state.settings.interview_fixed_questions_path = path
+    client.post(URL, headers=ORIGIN, json=BODY)
+    _fixed_file(
+        tmp_path,
+        [
+            {
+                "kind": "common",
+                "subtype": "values",
+                "text": "가치관은?",
+                "rubric_items": ["understanding"],
+            }
+        ],
+    )
+    second = client.post(URL, headers=ORIGIN, json=BODY).json()
+    assert [q["text"] for q in second["questions"]] == ["가치관은?"]
+
+
+def test_bad_fixed_file_is_a_503_without_echoing_text(client, fake, tmp_path) -> None:
+    path = _fixed_file(tmp_path, [{"kind": "common", "subtype": "nope", "text": "비밀문장"}])
+    client.app.state.settings.interview_fixed_questions_path = path
+    response = client.post(URL, headers=ORIGIN, json=BODY)
+    assert response.status_code == 503
+    assert code(response) == "INTERVIEW_PLAN_FAILED"
+    assert "비밀문장" not in response.text
+    assert client.app.state.model_execution.owner is None
+    streamed = ndjson_lines(client.post(URL, headers=NDJSON, json=BODY))
+    assert streamed[-1] == {
+        "event": "error",
+        "data": {
+            "code": "INTERVIEW_PLAN_FAILED",
+            "message": "질문 생성에 실패했습니다. 다시 시도하세요.",
+        },
+    }
+
+
+def test_empty_fixed_questions_setting_uses_the_generator(client, fake) -> None:
+    from app.core.config import Settings
+
+    current = client.app.state.settings.model_dump()
+    client.app.state.settings = Settings(**{**current, "interview_fixed_questions_path": ""})
+    response = client.post(URL, headers=ORIGIN, json=BODY)
+    assert response.status_code == 200
+    assert len(fake.calls) == 1
