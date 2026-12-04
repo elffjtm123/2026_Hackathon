@@ -4,7 +4,9 @@ Time is injected (session milliseconds). The conductor knows nothing about socke
 models: callers feed frames, final transcripts and ticks, and carry out the returned Actions.
 
 Rules in short (values come from TurnRules):
-- The question hides when its reading time ends or on the first voiced frame, whichever first.
+- The question hides when its reading time ends or on the first speech, whichever first.
+  Speech is a burst of contiguous voiced frames spanning `min_voiced_burst_ms`; shorter
+  bursts are ignored and the burst counts from its first frame once it qualifies.
 - Silence advances only after `silence_ms` without voice AND `min_answer_ms` of answer time.
 - The time limit advances at the end of the current utterance (last voiced end + endpoint).
 - No response is measured from the end of the first reading time.
@@ -31,6 +33,10 @@ from app.modules.interview.questions import (
     ItemRecord,
     PlannedQuestion,
 )
+
+# Frames of one burst are contiguous when the next starts at most this long after the previous
+# ended (integer rounding of 20 ms frame times).
+_CONTIGUOUS_TOLERANCE_MS = 1
 
 
 @dataclass(frozen=True)
@@ -102,6 +108,10 @@ class InterviewConductor:
         # Latest run of contiguous voiced frames, tracked across questions (for carry-over).
         self._run_start_ms: int | None = None
         self._run_end_ms: int | None = None
+        # Voiced frames of the current burst that has not yet reached min_voiced_burst_ms.
+        self._burst: list[tuple[int, int]] = []
+        self._burst_confirmed = False
+        self._burst_end_ms: int | None = None
 
     # -- inputs -----------------------------------------------------------------
 
@@ -109,8 +119,33 @@ class InterviewConductor:
         return self._show_next(now_ms) or [RoundFinished(self._last_round)]
 
     def on_frame(self, start_ms: int, end_ms: int, voiced: bool) -> list[Action]:
+        """One segmenter frame. Voiced frames count as speech only once their contiguous burst
+        spans `min_voiced_burst_ms`; shorter bursts (breaths, clicks) leave no trace."""
         if not voiced:
+            self._burst = []
+            self._burst_confirmed = False
             return []
+        if (
+            self._burst_end_ms is not None
+            and start_ms - self._burst_end_ms > _CONTIGUOUS_TOLERANCE_MS
+        ):
+            self._burst = []
+            self._burst_confirmed = False
+        self._burst_end_ms = max(self._burst_end_ms or 0, end_ms)
+        if self._burst_confirmed:
+            return self._apply_voiced(start_ms, end_ms)
+        self._burst.append((start_ms, end_ms))
+        if end_ms - self._burst[0][0] < self._rules.min_voiced_burst_ms:
+            return []
+        # Threshold reached: replay the buffered frames from the burst's first frame on.
+        self._burst_confirmed = True
+        buffered, self._burst = self._burst, []
+        actions: list[Action] = []
+        for frame_start, frame_end in buffered:
+            actions += self._apply_voiced(frame_start, frame_end)
+        return actions
+
+    def _apply_voiced(self, start_ms: int, end_ms: int) -> list[Action]:
         self._track_run(start_ms, end_ms)
         slot = self._current
         if slot is None or start_ms < slot.shown_ms or self._is_carry_over(slot, start_ms):
@@ -172,7 +207,9 @@ class InterviewConductor:
             for window in slot.pauses:
                 if window[0] <= self._replay_min_end(slot) < window[1]:
                     window[1] = self._replay_min_end(slot)
-        if slot.candidate is None:
+        # Speech that is starting (a burst not yet long enough to count) must not be mistaken
+        # for silence: hold back new advance decisions until it is confirmed or dropped.
+        if slot.candidate is None and not self._burst_pending(now_ms):
             reason = self._detect_reason(slot, now_ms)
             if reason is not None:
                 slot.candidate = (reason, now_ms)
@@ -248,6 +285,9 @@ class InterviewConductor:
         self._current = slot
         self._last_round = question.round
         return [self._show_action(question)]
+
+    def _burst_pending(self, now_ms: int) -> bool:
+        return bool(self._burst) and now_ms - self._burst[0][0] < self._rules.min_voiced_burst_ms
 
     def _replay_min_end(self, slot: _Slot) -> int:
         return slot.visible_since_ms + self._rules.replay_min_visible_ms

@@ -69,8 +69,8 @@ def test_question_hides_on_first_voiced_frame_before_reading_ends():
     c = make("q1")
     c.start(0)
     assert c.on_frame(1000, 1020, False) == []
-    assert c.on_frame(2000, 2020, True) == [HideQuestion("q1")]
-    assert c.on_frame(2020, 2040, True) == []
+    assert c.on_frame(2000, 2160, True) == [HideQuestion("q1")]
+    assert c.on_frame(2160, 2180, True) == []
     assert c.tick(READING, 0) == []  # already hidden
 
 
@@ -203,10 +203,10 @@ def test_a_deferred_hide_happens_on_the_tick_when_no_later_voice_arrives():
     speak(c, 4000, 6000)
     c.tick(6000, 0)
     c.on_replay(6000)
-    assert c.on_frame(6100, 6200, True) == []
+    assert c.on_frame(6100, 6260, True) == []
     assert c.tick(7999, 0) == []
     assert c.tick(8000, 0) == [HideQuestion("q1")]
-    # Paused exactly while visible (2 s): last voice 6200 counts as 6000 on the active clock;
+    # Paused exactly while visible (2 s): last voice 6260 counts as 6000 on the active clock;
     # 10 s of answer time plus the 4 s silence rule are met at eff 14000, that is 16000.
     assert advances(c.tick(15999, 0)) == []
     assert advances(c.tick(16000, 0)) == [Advanced("q1", "silence")]
@@ -399,7 +399,7 @@ def test_lagging_voiced_frame_does_not_cancel_a_fresh_replay():
     speak(c, 4000, 8000)
     c.tick(8000, 0)
     assert c.on_replay(8100) == [ShowQuestion("q1", TEXT, READING, 120000)]
-    assert c.on_frame(7980, 8000, True) == []  # started before the replay: lagging speech
+    assert c.on_frame(7840, 8000, True) == []  # started before the replay: lagging speech
     assert c.tick(12100, 0) == [HideQuestion("q1")]  # replay still ran its full reading time
     # 4 s of replay are excluded: min answer time (10 s) is reached at 18000, not at 14000.
     assert c.tick(17999, 0) == []
@@ -506,3 +506,199 @@ def test_preroll_shift_never_moves_a_final_past_its_own_end():
     first, second = c.items()
     assert [u.utterance_id for u in first.utterances] == ["u1"]
     assert second.utterances == []
+
+
+# -- short voiced bursts (breaths, clicks, room noise) are not speech -------------------
+
+
+def frames(c, start, end, voiced=True, step=20):
+    """Feed 20 ms frames covering [start, end)."""
+    actions = []
+    for t in range(start, end, step):
+        actions += c.on_frame(t, t + step, voiced)
+    return actions
+
+
+def test_short_breath_in_the_pause_does_not_delay_the_silence_advance():
+    c = make("q1", "q2")
+    c.start(0)
+    speak(c, 4000, 14000)  # 10 s answer
+    frames(c, 14000, 16900, voiced=False)
+    frames(c, 16900, 17000)  # 100 ms breath at +2.9 s
+    frames(c, 17000, 18000, voiced=False)
+    assert c.tick(17999, 0) == []
+    assert c.tick(18000, 0) == [
+        Advanced("q1", "silence"),
+        ShowQuestion("q2", TEXT, READING, 120000),
+    ]
+
+
+def test_single_voiced_frame_in_the_pause_is_ignored():
+    c = make("q1", "q2")
+    c.start(0)
+    speak(c, 4000, 14000)
+    frames(c, 15000, 15020)
+    assert c.tick(18000, 0) == [
+        Advanced("q1", "silence"),
+        ShowQuestion("q2", TEXT, READING, 120000),
+    ]
+
+
+def test_burst_of_160_ms_resets_the_silence_clock():
+    c = make("q1", "q2")
+    c.start(0)
+    speak(c, 4000, 14000)
+    frames(c, 16900, 17060)  # 160 ms of contiguous voiced frames
+    assert c.tick(18000, 0) == []
+    assert c.tick(21059, 0) == []
+    assert c.tick(21060, 0) == [
+        Advanced("q1", "silence"),
+        ShowQuestion("q2", TEXT, READING, 120000),
+    ]
+
+
+def test_short_bursts_never_start_the_answer_or_hide_the_question():
+    c = make("q1", "q2")
+    c.start(0)
+    assert frames(c, 1000, 1100) == []  # 100 ms burst while the question is visible
+    assert frames(c, 2000, 2020) == []
+    assert c.tick(READING, 0) == [HideQuestion("q1")]  # only the reading end hides it
+    frames(c, 8000, 8100)
+    assert c.tick(READING + 14999, 0) == []
+    assert c.tick(READING + 15000, 0) == [
+        Advanced("q1", "no_response"),
+        ShowQuestion("q2", TEXT, READING, 120000),
+    ]
+
+
+def test_burst_reaching_the_threshold_starts_the_answer_at_its_first_frame():
+    c = make("q1")
+    c.start(0)
+    assert frames(c, 1000, 1140) == []  # 140 ms so far: not speech yet
+    assert frames(c, 1140, 1160) == [HideQuestion("q1")]  # crossing 160 ms hides it
+    assert frames(c, 1160, 1200) == []  # later frames go straight through
+    speak(c, 1200, 10000)
+    assert c.tick(10000 + 3999, 0) == []
+    # answer began at 1000 (not 1140): 10 s of answer time is reached at 11000
+    assert c.tick(14000, 0)[0] == Advanced("q1", "silence")
+
+
+def test_unvoiced_frame_splits_a_burst():
+    c = make("q1")
+    c.start(0)
+    assert frames(c, 1000, 1100) == []
+    assert frames(c, 1100, 1120, voiced=False) == []
+    assert frames(c, 1120, 1220) == []  # two 100 ms halves are not one 200 ms burst
+    assert c.tick(2000, 0) == []
+    assert c.tick(READING, 0) == [HideQuestion("q1")]
+
+
+def test_gap_between_voiced_frames_splits_a_burst():
+    c = make("q1")
+    c.start(0)
+    assert frames(c, 1000, 1100) == []
+    assert frames(c, 1200, 1300) == []  # frames 1100-1200 missing: not contiguous
+    assert c.tick(READING, 0) == [HideQuestion("q1")]
+
+
+# -- a burst still in progress holds back advance decisions ------------------------------
+
+
+def test_speech_starting_just_before_a_tick_does_not_trigger_the_time_limit():
+    c = make("q1", "q2")
+    c.start(0)
+    speak(c, 4000, 124000)
+    frames(c, 124400, 124500)  # 100 ms of a new word: not yet confirmed as speech
+    assert c.tick(124500, 0) == []
+    frames(c, 124500, 124560)  # confirmed (160 ms): the endpoint pause is measured from here
+    assert c.tick(124560, 0) == []
+
+
+def test_speech_resuming_just_before_a_tick_does_not_trigger_the_silence_advance():
+    c = make("q1", "q2")
+    c.start(0)
+    speak(c, 4000, 14000)
+    frames(c, 14000, 17900, voiced=False)
+    frames(c, 17900, 18000)  # speech resuming right at the tick
+    assert c.tick(18000, 0) == []
+
+
+def test_speech_starting_just_before_the_deadline_does_not_trigger_no_response():
+    c = make("q1", "q2")
+    c.start(0)
+    assert c.tick(5000, 0) == [HideQuestion("q1")]
+    frames(c, 18900, 19000)
+    assert c.tick(19000, 0) == []
+
+
+def test_a_burst_that_ends_without_reaching_the_threshold_releases_the_hold():
+    c = make("q1", "q2")
+    c.start(0)
+    speak(c, 4000, 14000)
+    frames(c, 17900, 18000)
+    assert c.tick(18000, 0) == []
+    frames(c, 18000, 18020, voiced=False)  # it was only a click
+    assert c.tick(18020, 0) == [
+        Advanced("q1", "silence"),
+        ShowQuestion("q2", TEXT, READING, 120000),
+    ]
+
+
+def test_answer_starts_at_the_first_frame_of_the_burst_that_crossed_the_threshold():
+    c = make("q1")
+    c.start(0)
+    frames(c, 1000, 1160)
+    speak(c, 1160, 10000)
+    c.stop(10000)
+    assert c.items()[0].answer_started_ms == 1000
+
+
+def test_answer_time_is_counted_from_the_burst_start_at_the_min_answer_boundary():
+    c = make("q1", "q2")
+    c.start(0)
+    frames(c, 1000, 1160)  # crosses the threshold at 1160 but began at 1000
+    frames(c, 1160, 1200, voiced=False)
+    # 4 s of silence is met long before; the 10 s minimum answer time decides.
+    assert advances(c.tick(10999, 0)) == []
+    assert advances(c.tick(11000, 0)) == [Advanced("q1", "silence")]
+
+
+def test_blip_after_a_confirmed_burst_with_a_time_gap_is_ignored():
+    c = make("q1", "q2")
+    c.start(0)
+    speak(c, 4000, 14000)
+    frames(c, 15000, 15100)  # no unvoiced frame in between, but a time gap
+    assert c.tick(18000, 0) == [
+        Advanced("q1", "silence"),
+        ShowQuestion("q2", TEXT, READING, 120000),
+    ]
+
+
+def test_burst_straddling_a_question_start_stays_carry_over():
+    c = make("q1", "q2")
+    c.start(0)
+    assert advances(c.tick(19000, 0)) == [Advanced("q1", "no_response")]  # q2 shown at 19000
+    assert frames(c, 18900, 19160) == []  # speech running across the new question
+    c.stop(20000)
+    assert c.items()[1].answer_started_ms is None
+
+
+def test_burst_confirmed_after_a_replay_started_keeps_lagging_frames_from_hiding():
+    c = make("q1", "q2")
+    c.start(0)
+    c.tick(4000, 0)
+    c.on_replay(5000)
+    # frames from 4880 on: the first ones began before the replay appeared (lagging speech)
+    assert frames(c, 4880, 5040) == []
+    assert c.tick(6999, 0) == []
+    assert c.tick(7000, 0) == [HideQuestion("q1")]  # deferred by the replay minimum display
+
+
+def test_short_burst_during_the_replay_minimum_does_not_defer_a_hide():
+    c = make("q1", "q2")
+    c.start(0)
+    c.tick(4000, 0)
+    c.on_replay(5000)
+    assert frames(c, 5500, 5600) == []
+    assert c.tick(7000, 0) == []  # no deferred hide was set by the click
+    assert c.tick(9000, 0) == [HideQuestion("q1")]  # the reading end hides it

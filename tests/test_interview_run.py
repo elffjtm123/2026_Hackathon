@@ -88,13 +88,13 @@ async def test_a_full_interview_hides_advances_and_finishes() -> None:
     await run.start()
     try:
         h.now = 500
-        run.observe_frame(500, 520, True)  # first voiced frame hides the question at once
+        run.observe_frame(500, 660, True)  # first voiced frame hides the question at once
         await asyncio.sleep(0.01)  # the loop is woken by the frame, no tick needed
         assert h.names() == ["interview.question", "interview.question_hidden"]
         assert h.last("interview.question_hidden") == {"question_id": "q1"}
 
         h.now = 1500
-        run.observe_frame(1480, 1500, True)
+        run.observe_frame(1340, 1500, True)
         run.on_final(utterance(300, 1500))
         h.now = 11_600  # 10 s of answer and 4 s of silence: a candidate, but a final is pending
         h.pending = 1
@@ -189,7 +189,7 @@ async def test_stop_mid_question_saves_the_item_as_stopped() -> None:
     run = h.run("q1", "q2")
     await run.start()
     h.now = 600
-    run.observe_frame(600, 620, True)
+    run.observe_frame(600, 760, True)
     run.on_final(utterance(400, 1000, "중간 답변"))
     h.now = 2000
     await run.stop()
@@ -208,7 +208,7 @@ async def test_a_late_final_after_stop_still_reaches_the_saved_items() -> None:
     run = h.run("q1")
     await run.start()
     h.now = 600
-    run.observe_frame(600, 620, True)
+    run.observe_frame(600, 760, True)
     h.now = 2000
     await run.stop()
     run.on_final(utterance(400, 1900, "늦게 도착"))  # drained while the pipeline stops
@@ -223,7 +223,7 @@ async def test_finalize_serializes_items_for_the_report_and_is_repeatable() -> N
     run = h.run("q1")
     await run.start()
     h.now = 600
-    run.observe_frame(600, 620, True)
+    run.observe_frame(600, 760, True)
     run.on_final(utterance(400, 1000, "답변"))
     h.now = 2000
     await run.stop()
@@ -320,7 +320,7 @@ async def test_stop_cancels_a_loop_that_is_blocked_emitting() -> None:
     run.stop_flush_seconds = 0.05  # the final flush to a stuck subscriber is bounded too
     await run.start()
     h.now = 600
-    run.observe_frame(600, 620, True)  # the hide blocks inside emit
+    run.observe_frame(600, 760, True)  # the hide blocks inside emit
     await asyncio.sleep(0.01)
     await asyncio.wait_for(run.stop(), 2)
     assert not run.running
@@ -445,7 +445,7 @@ async def test_a_question_still_advances_when_audio_stops_completely() -> None:
         for wall in range(0, 30_000, 200):
             h.now = wall
             if wall < 2000:  # speech, then no frame at all (the microphone went away)
-                run.observe_frame(wall, wall + 20, True)
+                run.observe_frame(wall, wall + 160, True)
             await run.step()
             if "interview.advanced" in h.names():
                 reason = h.last("interview.advanced")["reason"]
@@ -505,7 +505,7 @@ async def test_start_takes_the_audio_origin_as_the_question_time() -> None:
     run = h.run("q1")
     await run.start(4000)
     try:
-        run.observe_frame(4000, 4020, True)  # the first frame of the session is not "before" it
+        run.observe_frame(4000, 4160, True)  # the first frame of the session is not "before" it
         await run.step()
         assert h.names()[-1] == "interview.question_hidden"
     finally:
@@ -651,9 +651,9 @@ def break_run(
 async def answer(h: Harness, run: InterviewRun, shown: int, text: str = LONG) -> None:
     """Speak from shown+500 to shown+11 s, then let silence end the question."""
     h.now = shown + 500
-    run.observe_frame(shown + 500, shown + 520, True)
+    run.observe_frame(shown + 500, shown + 660, True)
     run.on_final(utterance(shown + 300, shown + 11_000, text))
-    run.observe_frame(shown + 10_980, shown + 11_000, True)
+    run.observe_frame(shown + 10_840, shown + 11_000, True)
     h.now = shown + 15_100
     await run.step()
 
@@ -896,8 +896,8 @@ async def test_a_final_drained_by_the_suspend_reaches_the_follow_ups() -> None:
     run._round_break.suspend = suspend  # type: ignore[union-attr]
     try:
         h.now = 500
-        run.observe_frame(500, 520, True)
-        run.observe_frame(10_980, 11_000, True)
+        run.observe_frame(500, 660, True)
+        run.observe_frame(10_840, 11_000, True)
         h.pending = 1  # the final is still being transcribed
         h.now = 15_100
         await run.step()
@@ -926,8 +926,8 @@ async def test_the_last_question_of_round_one_is_seen_with_its_drained_final() -
 
         run._round_break.suspend = suspend  # type: ignore[union-attr]
         h.now = shown + 500
-        run.observe_frame(shown + 500, shown + 520, True)
-        run.observe_frame(shown + 10_980, shown + 11_000, True)
+        run.observe_frame(shown + 500, shown + 660, True)
+        run.observe_frame(shown + 10_840, shown + 11_000, True)
         h.pending = 1
         h.now = shown + 15_100
         await run.step()
@@ -948,7 +948,7 @@ async def test_a_break_found_pointless_only_after_the_suspend_is_skipped_without
     await run.start(0)
     try:
         h.now = 500
-        run.observe_frame(500, 520, True)
+        run.observe_frame(500, 660, True)
         h.pending = 1  # a final may still come, so the models are stopped to find out
         h.now = 15_100
         await run.step()

@@ -61,6 +61,9 @@ class TurnRules:
     self_intro_limit_ms: int = 90000
     no_response_ms: int = 15000
     endpoint_ms: int = 500
+    # Voiced frames count as speech only in contiguous bursts this long (the local STT rejects
+    # speech with fewer than 8 voiced 20 ms frames); breaths and clicks are shorter.
+    min_voiced_burst_ms: int = 160
     final_wait_cap_ms: int = 3000
     # A replayed question stays on screen at least this long even if the user speaks at once.
     replay_min_visible_ms: int = 2000

@@ -91,6 +91,7 @@ class InterviewConductor:
 - `Action`은 `ShowQuestion(id, text, reading_ms, answer_limit_ms)`, `HideQuestion(id)`, `Advanced(id, reason)`, `RoundFinished(round)`, `ReplayRejected(id)` 중 하나다. `InterviewRun`이 이를 소켓 이벤트로 바꾼다.
 - 시각은 모두 세션 시각(ms)이다. `tick`은 `InterviewRun`이 200ms마다 부른다.
 - 규칙(값은 `TurnRules` 설정, 기본값은 계획 §7)
+  - 아래 규칙의 "유성 프레임"은 말로 인정된 프레임만 뜻한다. 유성 프레임이 끊김 없이 `min_voiced_burst_ms`(160ms) 이상 이어져야 말로 보고, 인정되면 그 묶음의 첫 프레임부터 센다. 그보다 짧은 묶음(숨소리, 딸깍 소리)은 아무 시계에도 영향을 주지 않는다. 아직 인정 여부가 정해지지 않은 묶음이 진행 중이면 그 tick에서는 넘김 후보를 만들지 않는다(넘김이 최대 tick 한 번, 약 200ms 늦어질 수 있다). (2026-12-04 실제 목소리와 실내 잡음 재생 측정에서 숨소리가 침묵 시계를 되돌려 넘김이 최대 12초 늦어진 것을 보고 추가)
   - 읽는 시간이 끝나거나 첫 유성 프레임이 오면(먼저 오는 쪽) `HideQuestion`.
   - 침묵: 마지막 유성 프레임 뒤 4초가 지나고 답변 시작 후 10초가 지났으면 넘김 후보.
   - 제한 시간: 답변 시간이 2분(자기소개 1분 30초)을 넘으면, 진행 중인 발화가 끝나는 대로(마지막 유성 프레임 뒤 끝점 500ms) 넘김 후보.
