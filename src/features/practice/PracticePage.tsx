@@ -92,7 +92,7 @@ export function PracticePage({onActivityChange}: {onActivityChange?: (busy: bool
   const endRef = useRef<() => void>(() => undefined);
   endRef.current = () => { void lifecycle.end(); };
   const onFinished = useCallback(() => endRef.current(), []);
-  const interviewResult = useInterviewResult({run: interviewRun.run, plan: interviewSetup.plan, chosenIds: interviewSetup.chosen,
+  const interviewResult = useInterviewResult({run: interviewRun.run, plan: interviewSetup.plan,
     summary: interviewReport ? session.summary : null, items: session.completionReport?.interviewItems ?? [], onFinished});
   const startInterview = () => {
     if (!interviewSetup.start || locked || planSpent) return;

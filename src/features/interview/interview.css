@@ -24,17 +24,7 @@
 .interview-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
 .interview-progress { display: grid; gap: var(--space-xs); }
 .interview-progress progress { width: 100%; height: var(--space-xs); }
-.interview-questions { display: grid; gap: var(--space-xs); margin: 0; padding: 0; list-style: none; counter-reset: q; }
-.interview-questions, .interview-q { min-width: 0; }
-.interview-q { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-xs) var(--space-sm); padding: var(--space-sm); border: 1px solid var(--color-rule); border-radius: var(--radius-input); counter-increment: q; }
-.interview-q.is-off { background: var(--color-paper-3); color: var(--color-muted); }
-.interview-q__check { display: flex; align-items: flex-start; gap: var(--space-xs); min-width: 0; cursor: pointer; }
-.interview-q__check input { margin-top: 4px; }
-.interview-q__text { line-height: 1.5; overflow-wrap: anywhere; }
-.interview-q__kind { align-self: start; padding: var(--space-3xs) var(--space-xs); border-radius: var(--radius-pill); background: var(--color-paper-3); color: var(--color-ink-2); font-size: var(--text-sm); white-space: nowrap; }
 .interview-q__source, .interview-grades blockquote { grid-column: 1 / -1; display: grid; gap: var(--space-3xs); margin: 0; padding: var(--space-xs) var(--space-sm); border-left: 3px solid var(--color-accent-soft); color: var(--color-ink-2); font-size: var(--text-sm); line-height: 1.55; overflow-wrap: anywhere; }
-.interview-q__move { grid-column: 1 / -1; display: flex; gap: var(--space-xs); }
-.interview-q__move .secondary-button { min-height: 36px; }
 .interview-past { display: grid; gap: var(--space-xs); margin: 0; padding: 0; list-style: none; }
 .interview-past li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
 .interview-past li > span:first-child { flex: 1 1 10rem; }

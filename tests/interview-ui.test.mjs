@@ -227,8 +227,8 @@ const plan = {
 };
 const kinds = Object.fromEntries(["cover_letter", "resume", "portfolio"].map(k => [k, { busy: false, fileName: null, note: "", error: null }]));
 const baseSetup = (patch = {}) => ({
-  texts: {}, kinds, job: "", generating: false, progress: null, error: null, plan: null, order: [], selected: [], chosen: [], start: null,
-  changeText() {}, changeJob() {}, upload() {}, generate() {}, cancelGenerate() {}, move() {}, toggle() {}, resetPlan() {}, ...patch,
+  texts: {}, kinds, job: "", generating: false, progress: null, error: null, plan: null, start: null,
+  changeText() {}, changeJob() {}, upload() {}, generate() {}, cancelGenerate() {}, resetPlan() {}, ...patch,
 });
 const renderSetup = async (setup, extra = {}) => {
   const { InterviewSetup } = await server.ssrLoadModule("/src/features/interview/InterviewSetup.tsx");
@@ -257,20 +257,19 @@ test("질문 생성 중에는 진행 단계와 취소 버튼이 보인다", asyn
   assert.match(html, /<progress[^>]*max="4"[^>]*value="1"/);
 });
 
-test("질문 목록은 선택·순서 변경 버튼과 근거 문장, 서류 질문 실패 경고를 보여 준다", async () => {
-  const setup = baseSetup({ plan, order: ["q1", "q2"], selected: ["q1", "q2"], chosen: ["q1", "q2"], start: { interview_id: "iv1", question_ids: ["q1", "q2"] } });
+test("질문이 만들어지면 질문 문장 없이 개수와 안내, 시작 버튼, 서류 질문 실패 경고만 보여 준다", async () => {
+  const setup = baseSetup({ plan, start: { interview_id: "iv1", question_ids: ["q1", "q2"] } });
   const html = await renderSetup(setup);
+  assert.match(html, /면접 준비 완료/);
   assert.match(html, /서류 기반 질문을 만들지 못해 공통 질문으로 채웠습니다/);
-  assert.match(html, /결제 모듈을 단독으로 구현했습니다/);
-  assert.equal((html.match(/type="checkbox"/g) ?? []).length, 2);
-  assert.match(html, /<button[^>]*disabled=""[^>]*aria-label="1번 질문을 위로 옮기기"/, "the first question cannot move up");
-  assert.match(html, /<button[^>]*aria-label="2번 질문을 위로 옮기기"/);
-  assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*aria-label="2번 질문을 위로 옮기기"/);
-  assert.match(html, /<button[^>]*disabled=""[^>]*aria-label="2번 질문을 아래로 옮기기"/);
+  assert.match(html, /질문 2개를 준비했습니다/);
+  assert.match(html, /한 번에 하나씩/);
   assert.match(html, /<button[^>]*class="primary-button"[^>]*>면접 시작/);
-  const none = await renderSetup({ ...setup, selected: [], chosen: [], start: null });
-  assert.match(none, /<button[^>]*disabled=""[^>]*>면접 시작/);
-  assert.match(none, /질문을 하나 이상 선택하세요/);
+  for (const q of plan.questions) {
+    assert.ok(!html.includes(q.text), `question text must stay hidden: ${q.text}`);
+    if (q.source_quote) assert.ok(!html.includes(q.source_quote), "source quote must stay hidden");
+  }
+  assert.doesNotMatch(html, /type="checkbox"|옮기기|서류의 근거 문장|공통<\/span>|서류 기반<\/span>/);
 });
 
 test("지난 면접 결과 목록은 보기와 삭제 버튼을 가진다", async () => {

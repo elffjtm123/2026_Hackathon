@@ -16,8 +16,6 @@ type InterviewSetupProps = {
   notice?: string | null;
 };
 
-const KIND_LABEL = {common: '공통', document: '서류 기반', follow_up: '추가'} as const;
-
 export function InterviewSetup({ setup, disabled, onStart, pastResults, onOpenResult, onDeleteResult, notice = null }: InterviewSetupProps) {
   const total = totalChars(setup.texts);
   const overLimit = total > MAX_TOTAL_CHARS;
@@ -105,42 +103,16 @@ export function InterviewSetup({ setup, disabled, onStart, pastResults, onOpenRe
       </section>
 
       {setup.plan ? (
-        <section className="interview-panel" aria-labelledby="interview-questions-title">
-          <h2 id="interview-questions-title">면접 질문 고르기</h2>
+        <section className="interview-panel" aria-labelledby="interview-ready-title">
+          <h2 id="interview-ready-title">면접 준비 완료</h2>
           {setup.plan.warnings.map(code => <p key={code} className="interview-warning" role="status">{planWarningText(code)}</p>)}
+          <p className="interview-count" role="status">질문 {setup.plan.questions.length}개를 준비했습니다.</p>
           <p className="interview-note">
-            질문을 빼거나 순서를 바꿀 수 있습니다. 면접이 시작되면 질문은 화면에 잠깐만 보이고, 말을 시작하거나 읽는 시간이 끝나면 사라집니다.
+            질문은 면접 중에 한 번에 하나씩 나타납니다. 화면에 잠깐만 보이고, 말을 시작하거나 읽는 시간이 끝나면 사라집니다.
             답이 끝났다고 판단하면 다음 질문으로 넘어갑니다.
           </p>
-          <ol className="interview-questions">
-            {setup.order.map((id, index) => {
-              const question = setup.plan?.questions.find(q => q.id === id);
-              if (!question) return null;
-              const checked = setup.selected.includes(id);
-              return (
-                <li key={id} className={`interview-q${checked ? '' : ' is-off'}`}>
-                  <label className="interview-q__check">
-                    <input type="checkbox" checked={checked} disabled={disabled} onChange={() => setup.toggle(id)} />
-                    <span className="interview-q__text">{question.text}</span>
-                  </label>
-                  <span className="interview-q__kind">{KIND_LABEL[question.kind]}</span>
-                  {question.kind === 'document' && question.source_quote ? (
-                    <blockquote className="interview-q__source"><span className="label">서류의 근거 문장</span>{question.source_quote}</blockquote>
-                  ) : null}
-                  <div className="interview-q__move">
-                    <button type="button" className="secondary-button" disabled={disabled || index === 0}
-                      aria-label={`${index + 1}번 질문을 위로 옮기기`} onClick={() => setup.move(id, -1)}>위로</button>
-                    <button type="button" className="secondary-button" disabled={disabled || index === setup.order.length - 1}
-                      aria-label={`${index + 1}번 질문을 아래로 옮기기`} onClick={() => setup.move(id, 1)}>아래로</button>
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
-          <p className="interview-count">선택한 질문 {setup.chosen.length}개 / 전체 {setup.order.length}개</p>
           <div className="interview-actions">
             <button type="button" className="primary-button" onClick={onStart} disabled={disabled || setup.start === null}>면접 시작</button>
-            {setup.start === null ? <span className="interview-note">질문을 하나 이상 선택하세요.</span> : null}
           </div>
         </section>
       ) : null}

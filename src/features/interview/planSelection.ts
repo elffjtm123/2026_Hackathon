@@ -1,4 +1,4 @@
-import type {DocumentKind, DocumentWarning, InterviewPlan, PlanProgress, PlannedQuestion} from './types.ts';
+import type {DocumentKind, DocumentWarning, PlanProgress, PlannedQuestion} from './types.ts';
 import type {PlanRequest} from './api.ts';
 import type {HistoryEntry} from './storage.ts';
 
@@ -35,29 +35,14 @@ export function buildPlanRequest(texts: DocumentTexts, job: string, excludeCommo
   return {documents, job: trimmed || null, exclude_common_ids: excludeCommonIds};
 }
 
-export function moveQuestion(order: string[], id: string, direction: -1 | 1): string[] {
-  const from = order.indexOf(id), to = from + direction;
-  if (from < 0 || to < 0 || to >= order.length) return order;
-  const next = [...order];
-  [next[from], next[to]] = [next[to], next[from]];
-  return next;
-}
+// The interview asks every question of the plan, in the order the server made it.
+export const startPayload = (plan: {interview_id: string; questions: Pick<PlannedQuestion, 'id'>[]}) =>
+  ({interview_id: plan.interview_id, question_ids: plan.questions.map(q => q.id)});
 
-export const toggleQuestion = (selected: string[], id: string) =>
-  selected.includes(id) ? selected.filter(s => s !== id) : [...selected, id];
-
-// The chosen questions in list order, not click order.
-export const selectedIds = (order: string[], selected: string[]) => order.filter(id => selected.includes(id));
-export const canStartInterview = (order: string[], selected: string[]) => selectedIds(order, selected).length > 0;
-
-export const startPayload = (plan: Pick<InterviewPlan, 'interview_id'>, order: string[], selected: string[]) =>
-  ({interview_id: plan.interview_id, question_ids: selectedIds(order, selected)});
-
-// Bank ids of the questions the user chose to practice, which later plans should avoid.
-export function historyEntryFor(plan: {interview_id: string; questions: Pick<PlannedQuestion, 'id' | 'bank_id'>[]},
-    chosen: string[], date: string): HistoryEntry {
+// Bank ids of the questions the plan asks, which later plans should avoid.
+export function historyEntryFor(plan: {interview_id: string; questions: Pick<PlannedQuestion, 'bank_id'>[]}, date: string): HistoryEntry {
   return {interview_id: plan.interview_id, date,
-    common_bank_ids: plan.questions.filter(q => chosen.includes(q.id) && q.bank_id).map(q => q.bank_id as string)};
+    common_bank_ids: plan.questions.filter(q => q.bank_id).map(q => q.bank_id as string)};
 }
 
 export function planProgressLabel(progress: PlanProgress): string {

@@ -10,7 +10,6 @@ import type { InterviewItem, InterviewPlan } from './types.ts';
 type Options = {
   run: InterviewRunState;
   plan: InterviewPlan | null;
-  chosenIds: string[];
   // The finished session's summary and records (null while no interview result is on screen).
   summary: PracticeSummary | null;
   items: InterviewItem[];
@@ -21,7 +20,7 @@ type Options = {
 // From the first question to the stored result: the history entry when the questions really
 // start, the end of the session on `interview.finished`, the automatic evaluation after the
 // session completes, and the result in browser storage when the evaluation settles.
-export function useInterviewResult({run, plan, chosenIds, summary, items, onFinished}: Options) {
+export function useInterviewResult({run, plan, summary, items, onFinished}: Options) {
   const evaluation = useInterviewEvaluation();
   const recorded = useRef<string | null>(null);
   const gates = useRef({evaluate: createOnceGate(), save: createOnceGate(), finish: createOnceGate()});
@@ -43,8 +42,8 @@ export function useInterviewResult({run, plan, chosenIds, summary, items, onFini
   useEffect(() => {
     if (run.status !== 'asking' || !plan || recorded.current === plan.interview_id) return;
     recorded.current = plan.interview_id;
-    recordInterviewStart(browserStorage(), historyEntryFor(plan, chosenIds, new Date().toISOString()));
-  }, [run.status, plan, chosenIds]);
+    recordInterviewStart(browserStorage(), historyEntryFor(plan, new Date().toISOString()));
+  }, [run.status, plan]);
 
   // The session is ended once, by the page, when the server says the interview is over.
   useEffect(() => {

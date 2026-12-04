@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {MAX_JOB_CHARS, MAX_TOTAL_CHARS, buildPlanRequest, canStartInterview, classifyFile, documentStatus, historyEntryFor,
-  moveQuestion, planProgressLabel, planWarningText, selectedIds, startPayload, toggleQuestion, totalChars}
+import {MAX_JOB_CHARS, MAX_TOTAL_CHARS, buildPlanRequest, classifyFile, documentStatus, historyEntryFor,
+  planProgressLabel, planWarningText, startPayload, totalChars}
   from '../src/features/interview/planSelection.ts';
 import {buildReportCards, evaluationProgressLabel, formatScore, gradeSourceLabel, itemBadge, notEvaluableText, rubricLabel}
   from '../src/features/interview/reportModel.ts';
@@ -43,27 +43,12 @@ test('the plan request drops empty documents, trims the job and keeps the exclud
     'a stable kind order, whatever order the keys were set in');
 });
 
-test('questions can be reordered with bounds, deselected, and at least one must stay selected', () => {
-  const order = ['q1', 'q2', 'q3'];
-  assert.deepEqual(moveQuestion(order, 'q2', -1), ['q2', 'q1', 'q3']);
-  assert.deepEqual(moveQuestion(order, 'q1', -1), order);
-  assert.deepEqual(moveQuestion(order, 'q3', 1), order);
-  assert.deepEqual(moveQuestion(order, 'nope', 1), order);
-  let selected = ['q1', 'q2', 'q3'];
-  selected = toggleQuestion(selected, 'q2');
-  assert.deepEqual(selectedIds(['q2', 'q1', 'q3'], selected), ['q1', 'q3'], 'order follows the list, not the click order');
-  selected = toggleQuestion(selected, 'q2');
-  assert.deepEqual(selectedIds(order, selected), ['q1', 'q2', 'q3']);
-  assert.equal(canStartInterview(order, []), false);
-  assert.equal(canStartInterview(order, ['q1']), true);
-});
-
-test('the start payload and the history entry carry the chosen questions only', () => {
+test('the start payload and the history entry carry every question of the plan, in plan order', () => {
   const plan = {interview_id: 'iv', warnings: [], questions: [
-    {id: 'q1', kind: 'common', bank_id: 'b1'}, {id: 'q2', kind: 'document', bank_id: null}, {id: 'q3', kind: 'common', bank_id: 'b3'}]};
-  assert.deepEqual(startPayload(plan, ['q3', 'q1', 'q2'], ['q3', 'q2']), {interview_id: 'iv', question_ids: ['q3', 'q2']});
-  assert.deepEqual(historyEntryFor(plan, ['q1', 'q2'], '2026-11-25T00:00:00.000Z'),
-    {interview_id: 'iv', date: '2026-11-25T00:00:00.000Z', common_bank_ids: ['b1']});
+    {id: 'q3', kind: 'common', bank_id: 'b3'}, {id: 'q2', kind: 'document', bank_id: null}, {id: 'q1', kind: 'common', bank_id: 'b1'}]};
+  assert.deepEqual(startPayload(plan), {interview_id: 'iv', question_ids: ['q3', 'q2', 'q1']});
+  assert.deepEqual(historyEntryFor(plan, '2026-11-25T00:00:00.000Z'),
+    {interview_id: 'iv', date: '2026-11-25T00:00:00.000Z', common_bank_ids: ['b3', 'b1']});
 });
 
 test('plan and evaluation progress and warnings are shown in Korean', () => {

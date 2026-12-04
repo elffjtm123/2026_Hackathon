@@ -10,7 +10,7 @@ type SessionControlsProps = {
   onStart: () => void;
   onEnd: () => void;
   startBlocked?: boolean;
-  // Only the start button waits (an interview with no questions chosen yet); the mode tabs stay usable.
+  // Only the start button waits (an interview whose plan is not ready yet); the mode tabs stay usable.
   startDisabled?: boolean;
 };
 
