@@ -51,4 +51,5 @@
 @media (prefers-reduced-motion: reduce) { .affect-time { transition: none; } }
 .coaching-dialog .coaching-section { margin-bottom: calc(-1 * var(--space-xs)); overflow-wrap: anywhere; }
 .coaching-answer { display: grid; gap: var(--space-sm); }
+.coaching-overview { margin: 0; font-weight: 400; line-height: 1.6; }
 .coaching-dialog li { overflow-wrap: anywhere; }

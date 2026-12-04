@@ -103,6 +103,7 @@ export function InterviewReport({ items, questions, evaluation, onCancelEvaluati
           <div className="interview-overall">
             <p className="interview-overall__score"><span className="label">전체 점수</span><strong>{formatScore(result.overall_score)}</strong></p>
             {result.warnings.map(code => <p key={code} className="interview-warning">{WARNING_LABEL[code] ?? code}</p>)}
+            {result.summary.overview ? <p className="interview-summary-overview">{result.summary.overview}</p> : null}
             <SummaryList title="강점" values={result.summary.strengths} />
             <SummaryList title="보완할 점" values={result.summary.improvements} />
             <SummaryList title="다음 연습 목표" values={result.summary.next_goals} />

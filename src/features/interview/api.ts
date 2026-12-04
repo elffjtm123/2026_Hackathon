@@ -71,7 +71,8 @@ export function parseEvaluation(data: unknown): InterviewEvaluation {
       || !isStrings(summary.improvements) || !isStrings(summary.next_goals) || !isStrings(data.warnings)
       || !data.items.every(i => isObject(i) && typeof i.question_id === 'string' && typeof i.status === 'string'
         && isObject(i.grades))) throw new InterviewApiError('BAD_RESPONSE', BAD_RESPONSE);
-  return data as unknown as InterviewEvaluation;
+  const overview = typeof summary.overview === 'string' ? summary.overview : '';
+  return {...data, summary: {...summary, overview}} as unknown as InterviewEvaluation;
 }
 
 const MAX_BUFFER = 4 * 1024 * 1024;

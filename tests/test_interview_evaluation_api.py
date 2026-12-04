@@ -42,7 +42,7 @@ def canned() -> InterviewEvaluation:
             ItemEvaluation("q2", "not_evaluable", not_evaluable_reason="too_short"),
         ],
         overall_score=15.0,
-        summary=EvaluationSummary(["잘한 점"], ["고칠 점"], ["목표"]),
+        summary=EvaluationSummary(["잘한 점"], ["고칠 점"], ["목표"], overview="총평"),
         model="m.gguf",
         elapsed_seconds=1.5,
         warnings=["summary_failed"],
@@ -155,6 +155,7 @@ def test_ndjson_streams_progress_then_the_evaluation(client, fake) -> None:
     }
     assert final["items"][1]["not_evaluable_reason"] == "too_short"
     assert final["summary"] == {
+        "overview": "총평",
         "strengths": ["잘한 점"],
         "improvements": ["고칠 점"],
         "next_goals": ["목표"],

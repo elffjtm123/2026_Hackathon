@@ -25,7 +25,8 @@ export type ItemEvaluation = {
   grades: Record<string, Grade>; excluded_items: string[]; partial: boolean;
   score: number | null; follow_up_ids: string[];
 };
-export type EvaluationSummary = {strengths: string[]; improvements: string[]; next_goals: string[]};
+// `overview` is '' for results saved before it existed (the API parser and the storage fill it in).
+export type EvaluationSummary = {overview: string; strengths: string[]; improvements: string[]; next_goals: string[]};
 export type InterviewEvaluation = {
   items: ItemEvaluation[]; overall_score: number | null; summary: EvaluationSummary;
   model: string; elapsed_seconds: number;

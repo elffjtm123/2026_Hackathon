@@ -89,6 +89,7 @@ class ItemEvaluationOut(BaseModel):
 
 
 class EvaluationSummaryOut(BaseModel):
+    overview: str = ""
     strengths: list[str]
     improvements: list[str]
     next_goals: list[str]

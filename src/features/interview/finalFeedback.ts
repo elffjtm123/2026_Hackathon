@@ -5,7 +5,7 @@ import type { InterviewEvaluation } from './types.ts';
 // The delivery part (gaze, rate, fillers) comes from the session summary, which the server
 // already computes without the round breaks, so nothing here recounts them.
 
-export type AnswerFeedback = {strengths: string[]; improvements: string[]; nextGoals: string[]};
+export type AnswerFeedback = {overview: string; strengths: string[]; improvements: string[]; nextGoals: string[]};
 export type FinalFeedbackModel = {answer: AnswerFeedback | null; note: string | null};
 
 export function finalFeedbackModel({status, evaluation}: {status: EvaluationStatus; evaluation: InterviewEvaluation | null}): FinalFeedbackModel {
@@ -17,7 +17,7 @@ export function finalFeedbackModel({status, evaluation}: {status: EvaluationStat
     return {answer: null, note: '종합 요약을 만들지 못했습니다. 문항별 결과는 결과 화면에서 확인하세요.'};
   const partial = evaluation.items.filter(item => item.partial).length;
   return {
-    answer: {strengths: summary.strengths, improvements: summary.improvements, nextGoals: summary.next_goals},
+    answer: {overview: summary.overview, strengths: summary.strengths, improvements: summary.improvements, nextGoals: summary.next_goals},
     note: partial ? `${partial}개 질문은 근거가 부족한 항목을 뺀 부분 평가입니다.` : null,
   };
 }

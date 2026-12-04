@@ -186,7 +186,7 @@ class SeedSensitiveSession(FakeSession):
     ):
         self.seeds.append(seed)
         if schema_name == "summary":
-            return {"strengths": ["a"], "improvements": ["b"], "next_goals": ["c"]}
+            return {"overview": "o", "strengths": ["a"], "improvements": ["b"], "next_goals": ["c"]}
         grade = (seed // 100) % 2
         entry = {
             "grade": grade,

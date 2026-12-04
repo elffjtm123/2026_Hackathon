@@ -42,6 +42,7 @@ class EvaluationSummary:
     strengths: list[str] = field(default_factory=list)
     improvements: list[str] = field(default_factory=list)
     next_goals: list[str] = field(default_factory=list)
+    overview: str = ""  # absent in results stored before it existed
 
 
 @dataclass

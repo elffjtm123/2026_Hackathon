@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {InterviewApiError, cancelEvaluation, interviewErrorMessage, readInterviewStream,
-  requestEvaluation, requestPlan, uploadDocuments} from '../src/features/interview/api.ts';
+  parseEvaluation, requestEvaluation, requestPlan, uploadDocuments} from '../src/features/interview/api.ts';
 
 const ndjson = (events, chunk = 7) => {
   const bytes = new TextEncoder().encode(events.map(e => JSON.stringify(e) + '\n').join(''));
@@ -92,7 +92,7 @@ test('requestEvaluation reads progress and validates the evaluation; cancel send
   assert.match(calls[0].url, /\/interview\/iv%201\/evaluation$/);
   assert.equal(calls[0].init.headers.Accept, 'application/x-ndjson');
   assert.deepEqual(seen, [{stage: 'evaluating', index: 1, total: 2}]);
-  assert.deepEqual(out, evaluation);
+  assert.deepEqual(out, {...evaluation, summary: {...evaluation.summary, overview: ''}});
   await cancelEvaluation('iv 1', {fetch: fetchImpl});
   assert.equal(calls[1].init.method, 'DELETE');
   await assert.rejects(requestEvaluation('iv', {fetch: async () => ndjson([{event: 'complete', data: {items: 'x'}}])}), /응답/);
@@ -108,4 +108,10 @@ test('a last line without a newline is still read, and invalid UTF-8 is a bad re
   await assert.rejects(readInterviewStream(raw(new Uint8Array([0x7b, 0xff, 0xfe, 0x0a]))), e => e instanceof InterviewApiError && e.code === 'BAD_RESPONSE');
   await assert.rejects(readInterviewStream(raw(new Uint8Array([0xe3, 0x81]))), e => e instanceof InterviewApiError && e.code === 'BAD_RESPONSE',
     'a stream that stops inside a character');
+});
+
+test('an evaluation without an overview parses with an empty one, and an overview is kept', () => {
+  assert.equal(parseEvaluation(evaluation).summary.overview, '');
+  const withOverview = {...evaluation, summary: {...evaluation.summary, overview: '총평'}};
+  assert.equal(parseEvaluation(withOverview).summary.overview, '총평');
 });

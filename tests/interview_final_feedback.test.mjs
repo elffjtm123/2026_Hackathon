@@ -5,11 +5,11 @@ import {finalFeedbackModel, finalFeedbackOpenKey} from '../src/features/intervie
 const item = (extra = {}) => ({question_id: 'q1', status: 'evaluated', not_evaluable_reason: null, grades: {},
   excluded_items: [], partial: false, score: 3, follow_up_ids: [], ...extra});
 const evaluation = (extra = {}) => ({items: [item()], overall_score: 3, model: 'm', elapsed_seconds: 120, warnings: [],
-  summary: {strengths: ['근거가 구체적'], improvements: ['결론을 먼저'], next_goals: ['수치 예시 추가']}, ...extra});
+  summary: {overview: '전체적으로 구체적이었습니다.', strengths: ['근거가 구체적'], improvements: ['결론을 먼저'], next_goals: ['수치 예시 추가']}, ...extra});
 
 test('a finished evaluation shows its summary as the answer section', () => {
   const m = finalFeedbackModel({status: 'complete', evaluation: evaluation()});
-  assert.deepEqual(m.answer, {strengths: ['근거가 구체적'], improvements: ['결론을 먼저'], nextGoals: ['수치 예시 추가']});
+  assert.deepEqual(m.answer, {overview: '전체적으로 구체적이었습니다.', strengths: ['근거가 구체적'], improvements: ['결론을 먼저'], nextGoals: ['수치 예시 추가']});
   assert.equal(m.note, null);
 });
 

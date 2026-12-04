@@ -56,7 +56,7 @@ function PulseReference({signals}:{signals:SessionSignals}){
 
 // `interview` (interview result screen, computed by the page) turns the dialog into answer evaluation plus
 // a short delivery part. It stays closed until `openKey` appears or changes, and the button reopens it.
-export type InterviewFeedbackProps={answer:{strengths:string[];improvements:string[];nextGoals:string[]}|null;note:string|null;openKey:string|null};
+export type InterviewFeedbackProps={answer:{overview:string;strengths:string[];improvements:string[];nextGoals:string[]}|null;note:string|null;openKey:string|null};
 export function SessionInsights({summary,signals,scriptless=false,interview}: {summary:PracticeSummary;signals:SessionSignals;scriptless?:boolean;interview?:InterviewFeedbackProps}){
   const dialog=useRef<HTMLDialogElement>(null);
   const analysis=useMemo(()=>analyzeActivation(signals,summary.deliveryMetrics),[signals,summary.deliveryMetrics]);
@@ -101,6 +101,7 @@ export function SessionInsights({summary,signals,scriptless=false,interview}: {s
       <header><h2>이번 연습의 최종 피드백</h2><button className="secondary-button" autoFocus onClick={()=>dialog.current?.close()}>닫기</button></header>
       {interview?<>
         {interview.answer&&<section className="coaching-answer" aria-label="답변 평가"><p className="coaching-section"><strong>답변 평가</strong></p>
+          {interview.answer.overview&&<p className="coaching-overview">{interview.answer.overview}</p>}
           {interview.answer.strengths.length>0&&<div className="coaching-strength"><h3>잘한 점</h3><ul>{interview.answer.strengths.map(v=><li key={v}>{v}</li>)}</ul></div>}
           {interview.answer.improvements.length>0&&<div><h3>고칠 점</h3><ul>{interview.answer.improvements.map(v=><li key={v}>{v}</li>)}</ul></div>}
           {interview.answer.nextGoals.length>0&&<div className="coaching-next"><h3>다음 연습 목표</h3><ol>{interview.answer.nextGoals.map(v=><li key={v}>{v}</li>)}</ol></div>}</section>}

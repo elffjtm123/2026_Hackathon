@@ -295,19 +295,29 @@ const evaluationResult = {
     { question_id: "q2", status: "not_evaluable", not_evaluable_reason: "no_response", grades: {}, excluded_items: [], partial: false, score: null, follow_up_ids: [] },
     { question_id: "q3", status: "not_scored", not_evaluable_reason: null, grades: {}, excluded_items: [], partial: false, score: null, follow_up_ids: [] },
   ],
-  overall_score: 12.5, summary: { strengths: ["구체적인 역할 설명"], improvements: ["결과 수치"], next_goals: ["STAR 구조로 답하기"] },
+  overall_score: 12.5, summary: { overview: "전체적으로 역할 설명이 분명했습니다.", strengths: ["구체적인 역할 설명"], improvements: ["결과 수치"], next_goals: ["STAR 구조로 답하기"] },
   model: "m", elapsed_seconds: 30, warnings: ["summary_failed"],
 };
 const renderReport = async (evaluation, extra = {}) => {
   const { InterviewReport } = await server.ssrLoadModule("/src/features/interview/InterviewReport.tsx");
   return renderToStaticMarkup(createElement(InterviewReport, { items: reportItems, questions: [], evaluation, ...extra }, createElement("p", null, "음성·시선 결과 자리")));
 };
+const { overview: _overview, ...oldSummary } = evaluationResult.summary;
+const doneWithoutOverview = { status: "complete", progress: null, evaluation: { ...evaluationResult, summary: oldSummary }, error: null };
 const done = { status: "complete", progress: null, evaluation: evaluationResult, error: null };
+
+test("총평이 없는 예전 결과는 총평 문단 없이 열린다", async () => {
+  const html = await renderReport(doneWithoutOverview);
+  assert.doesNotMatch(html, /interview-summary-overview/);
+  assert.match(html, /구체적인 역할 설명/);
+});
 
 test("결과 화면은 종합 피드백, 질문별 카드, 부분 평가 배지와 평가 불가 이유를 보여 준다", async () => {
   const html = await renderReport(done);
   assert.match(html, /전체 점수<\/span><strong>12\.5 \/ 20/);
   assert.match(html, /구체적인 역할 설명/);
+  assert.match(html, /전체적으로 역할 설명이 분명했습니다\./);
+  assert.ok(html.indexOf("전체적으로 역할 설명이 분명했습니다.") < html.indexOf("<h4>강점</h4>"), "overview above the strengths");
   assert.match(html, /STAR 구조로 답하기/);
   assert.match(html, /종합 피드백을 만들지 못했습니다/);
   assert.match(html, /부분 평가 · 제외된 항목: 문제 해결과 판단 근거, 협업과 의사소통/);

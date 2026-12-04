@@ -95,3 +95,12 @@ test('a result never carries the document text, only the fields it declares', ()
   assert.doesNotMatch(raw, /서류 전문/);
   assert.doesNotMatch(raw, /documents|document_text/);
 });
+
+test('an old saved result without an overview still opens with an empty overview', () => {
+  const old = {items: [], overall_score: 10, summary: {strengths: ['a'], improvements: ['b'], next_goals: ['c']},
+    model: 'm', elapsed_seconds: 1, warnings: []};
+  const store = memory({[RESULTS_KEY]: JSON.stringify([{...result(1), evaluation: old, evaluation_status: 'complete'}])});
+  const [loaded] = loadResults(store);
+  assert.equal(loaded.evaluation.summary.overview, '');
+  assert.deepEqual(loaded.evaluation.summary.strengths, ['a']);
+});

@@ -61,12 +61,20 @@ export function excludeCommonIds(storage: StorageLike | null = browserStorage())
   return unique.slice(-MAX_EXCLUDE_IDS);
 }
 
+// Results saved before the summary had an overview get an empty one.
+function withOverview(result: StoredResult): StoredResult {
+  const {evaluation} = result;
+  const summary: unknown = isObject(evaluation) ? evaluation.summary : null;
+  if (!evaluation || !isObject(summary) || typeof summary.overview === 'string') return result;
+  return {...result, evaluation: {...evaluation, summary: {...evaluation.summary, overview: ''}}};
+}
+
 const isResult = (value: unknown): value is StoredResult => isObject(value) && typeof value.interview_id === 'string'
   && typeof value.date === 'string' && Array.isArray(value.questions) && Array.isArray(value.items);
 
 // Newest first.
 export function loadResults(storage: StorageLike | null = browserStorage()): StoredResult[] {
-  return readList(storage, RESULTS_KEY, isResult).slice(0, MAX_ENTRIES);
+  return readList(storage, RESULTS_KEY, isResult).slice(0, MAX_ENTRIES).map(withOverview);
 }
 
 const num = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;

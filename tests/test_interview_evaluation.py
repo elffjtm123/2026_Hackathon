@@ -47,10 +47,14 @@ def good_eval(items=(R.REASONING, R.SPECIFICITY), **overrides) -> dict:
 
 
 SUMMARY = {
+    "overview": "전반적으로 역할이 분명했습니다. 수치 근거는 더 필요합니다.",
     "strengths": ["역할이 분명합니다."],
     "improvements": ["수치를 더하세요."],
     "next_goals": ["결과 확인 방법을 말해 보세요."],
 }
+
+
+LIST_KEYS = ("strengths", "improvements", "next_goals")
 
 
 def session(**replies) -> FakeSession:
@@ -97,6 +101,7 @@ async def test_an_evaluable_answer_is_graded_in_one_call_and_scored() -> None:
     assert item.grades[R.REASONING].evidence_quote == "검출 모델을 직접 학습시키고"
     assert result.overall_score == 15.0
     assert result.summary.strengths == SUMMARY["strengths"]
+    assert result.summary.overview == SUMMARY["overview"]
     assert fake.count("evaluation") == 1 and fake.count("summary") == 1
     assert [name for name, _ in fake.calls] == ["evaluation", "summary"]  # summary last
     prompt = fake.calls[0][1]
@@ -285,6 +290,78 @@ async def test_the_summary_is_one_final_call_with_grades_and_no_transcripts() ->
     assert ANSWER not in prompt
 
 
+async def test_the_summary_prompt_carries_each_evidence_quote() -> None:
+    interview, _ = make()
+    fake = session(evaluation=good_eval(reasoning=grade(quote="검출 모델을 직접 학습시키고")))
+    await interview.evaluate([answered(main_q(), ANSWER)], fake)
+    prompt = fake.calls[-1][1]
+    assert "근거: 검출 모델을 직접 학습시키고" in prompt
+    assert "맡은 역할은 무엇인가요?" in prompt
+
+
+def test_summary_prompt_drops_detail_quotes_then_improvements_then_reasons_and_keeps_texts() -> (
+    None
+):
+    from app.ai.interview_llm import _summary_prompt
+    from app.modules.interview.evaluation import Grade, ItemEvaluation
+
+    g = Grade(3, "인용문장입니다", "main", "이유문장입니다", "개선문장입니다")
+    entry = ItemEvaluation("q1", "evaluated", grades={R.REASONING: g}, score=15.0)
+    texts = {"q1": "질문본문입니다"}
+    parts = ("질문본문입니다", "이유문장입니다", "개선문장입니다", "인용문장입니다")
+    expected = {
+        4: parts,
+        3: parts[:3],
+        2: (parts[0], parts[1]),
+        1: (parts[0],),
+    }
+    for detail, present in expected.items():
+        prompt = _summary_prompt([entry], texts, detail)
+        for part in parts:
+            assert (part in prompt) == (part in present), (detail, part)
+
+
+def test_the_instruction_example_shows_two_items_per_list() -> None:
+    import json
+
+    from app.ai.interview_llm import SUMMARY_INSTRUCTION
+
+    example = json.loads(SUMMARY_INSTRUCTION.split("예시 출력: ", 1)[1])
+    assert example["overview"]
+    for key in LIST_KEYS:
+        assert len(example[key]) == 2
+
+
+def _example_summary() -> dict:
+    import json
+
+    from app.ai.interview_llm import SUMMARY_INSTRUCTION
+
+    return json.loads(SUMMARY_INSTRUCTION.split("예시 출력: ", 1)[1])
+
+
+async def test_a_summary_copying_the_example_is_retried_with_a_hint() -> None:
+    example = _example_summary()
+    copied_overview = {**SUMMARY, "overview": example["overview"]}
+    # Whitespace and punctuation differences do not hide a copy.
+    copied_item = {**SUMMARY, "strengths": [" " + example["strengths"][0].replace(".", "") + " "]}
+    for copied in (copied_overview, copied_item):
+        interview, _ = make()
+        fake = session(summary=[copied, SUMMARY])
+        result = await interview.evaluate([answered(main_q(), ANSWER)], fake)
+        assert fake.count("summary") == 2
+        assert "예시 문장을 그대로 쓰지 말고" in fake.calls[-1][1]
+        assert result.summary.overview == SUMMARY["overview"]
+        assert result.warnings == []
+
+
+async def test_a_summary_that_keeps_copying_the_example_fails() -> None:
+    interview, _ = make()
+    copied = {**SUMMARY, "overview": _example_summary()["overview"]}
+    result = await interview.evaluate([answered(main_q(), ANSWER)], session(summary=copied))
+    assert result.warnings == ["summary_failed"]
+
+
 async def test_a_failing_summary_is_retried_then_left_empty_with_a_warning() -> None:
     interview, _ = make()
     fake = session(summary=[{"strengths": "x"}, {"strengths": ["a"]}])
@@ -295,9 +372,59 @@ async def test_a_failing_summary_is_retried_then_left_empty_with_a_warning() -> 
     assert result.items[0].status == "evaluated"  # item results survive
 
 
+async def test_a_summary_without_an_overview_is_a_failure() -> None:
+    interview, _ = make()
+    for bad in ({k: SUMMARY[k] for k in LIST_KEYS}, {**SUMMARY, "overview": "  "}):
+        fake = session(summary=bad)
+        result = await interview.evaluate([answered(main_q(), ANSWER)], fake)
+        assert result.warnings == ["summary_failed"]
+        assert result.summary.overview == ""
+
+
+async def test_the_overview_is_trimmed_and_capped() -> None:
+    from app.ai.interview_llm import MAX_OVERVIEW_CHARS
+
+    interview, _ = make()
+    long = {**SUMMARY, "overview": "  " + "가" * (MAX_OVERVIEW_CHARS + 50)}
+    result = await interview.evaluate([answered(main_q(), ANSWER)], session(summary=long))
+    assert result.summary.overview == "가" * MAX_OVERVIEW_CHARS
+
+
+async def test_summary_items_are_capped_in_length() -> None:
+    from app.ai.interview_llm import MAX_SUMMARY_ITEM_CHARS
+
+    interview, _ = make()
+    long = {**SUMMARY, "strengths": ["나" * (MAX_SUMMARY_ITEM_CHARS + 20)]}
+    result = await interview.evaluate([answered(main_q(), ANSWER)], session(summary=long))
+    assert result.summary.strengths == ["나" * MAX_SUMMARY_ITEM_CHARS]
+
+
+def test_summary_schema_asks_for_an_overview_and_one_to_three_items() -> None:
+    from app.ai.interview_llm import (
+        MAX_OVERVIEW_CHARS,
+        MAX_SUMMARY_ITEM_CHARS,
+        SUMMARY_MAX_TOKENS,
+        SUMMARY_SCHEMA,
+    )
+
+    props = SUMMARY_SCHEMA["properties"]
+    assert props["overview"] == {"type": "string", "minLength": 1, "maxLength": MAX_OVERVIEW_CHARS}
+    assert SUMMARY_SCHEMA["required"] == ["overview", *LIST_KEYS]
+    for key in LIST_KEYS:
+        assert props[key]["minItems"] == 1 and props[key]["maxItems"] == 3
+        assert props[key]["items"]["maxLength"] == MAX_SUMMARY_ITEM_CHARS == 180
+    assert SUMMARY_MAX_TOKENS >= 1200
+
+
+def test_an_old_summary_without_an_overview_still_builds() -> None:
+    from app.modules.interview.evaluation import EvaluationSummary
+
+    assert EvaluationSummary(["a"], ["b"], ["c"]).overview == ""
+
+
 async def test_summary_lists_are_capped_at_three() -> None:
     interview, _ = make()
-    many = {k: [f"{k}{n}" for n in range(5)] for k in SUMMARY}
+    many = {"overview": "총평입니다.", **{k: [f"{k}{n}" for n in range(5)] for k in LIST_KEYS}}
     result = await interview.evaluate([answered(main_q(), ANSWER)], session(summary=many))
     assert result.summary.strengths == ["strengths0", "strengths1", "strengths2"]
 
