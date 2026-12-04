@@ -5,7 +5,8 @@ open `/api/v1/ws/practice-demo?protocol=2`, send `session.start` (interview mode
 off, no video) and `calibration.start`, then stream the answer clips as 16 kHz PCM16 packets at
 real-time pace on the audio timeline the server announces (`audio_origin_ms`, sample-exact
 timestamps). A simulated speaker starts the next clip a little after each `interview.question`;
-between clips it sends silence, also through the round break (the server drops audio then).
+between clips it sends silence (or looped room noise with `--room-noise`), also through the
+round break (the server drops audio then).
 After `interview.finished` it ends the session and fetches the evaluation.
 
 Measured from the event log and the session report (all times in session milliseconds):
@@ -51,6 +52,7 @@ import statistics
 import struct
 import sys
 import time
+from array import array
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -147,11 +149,20 @@ class AnswerSpeaker:
     an early advance puts the rest of an answer into the next question). Round-1 questions get
     the main clips in order (cycling); round-2 questions get the follow-up clips, or the first
     main clip when there are none.
+
+    Between clips the microphone hears `room_noise` (16 kHz mono PCM16) looped by stream
+    position, played forward then backward so the loop has no jump; without it, digital silence.
     """
 
     def __init__(
-        self, main: list[ClipAudio], follow_ups: list[ClipAudio], *, answer_delay_ms: int
+        self,
+        main: list[ClipAudio],
+        follow_ups: list[ClipAudio],
+        *,
+        answer_delay_ms: int,
+        room_noise: bytes = b"",
     ) -> None:
+        self._noise = room_noise + mirrored(room_noise)
         self._main = main
         self._follow_ups = follow_ups
         self._delay = answer_delay_ms
@@ -176,7 +187,7 @@ class AnswerSpeaker:
         self._waiting.append((ready, question_id, audio))
 
     def next_chunk(self, start_sample: int, count: int) -> bytes:
-        out = bytearray(count * 2)
+        out = self._noise_chunk(start_sample, count)
         position = start_sample
         end = start_sample + count
         while position < end:
@@ -203,6 +214,26 @@ class AnswerSpeaker:
             else:
                 self._current = (audio, cursor, play)
         return bytes(out)
+
+    def _noise_chunk(self, start_sample: int, count: int) -> bytearray:
+        period = len(self._noise) // 2
+        if not period:
+            return bytearray(count * 2)
+        out = bytearray()
+        position = start_sample
+        while len(out) < count * 2:
+            offset = position % period
+            take = min(period - offset, count - len(out) // 2)
+            out += self._noise[offset * 2 : (offset + take) * 2]
+            position += take
+        return out
+
+
+def mirrored(pcm: bytes) -> bytes:
+    """The samples of `pcm` in reverse order."""
+    values = array("h", pcm)
+    values.reverse()
+    return values.tobytes()
 
 
 # -- metrics -------------------------------------------------------------------------------
@@ -735,7 +766,10 @@ async def run_set(name: str, args: argparse.Namespace, http: Any) -> dict[str, A
     plan, plan_seconds = await create_plan(http, api, name)
     round_one = [q["id"] for q in plan["questions"] if q.get("round", 1) == 1]
     question_ids = round_one[: args.max_questions]
-    speaker = AnswerSpeaker(mains, follow_ups, answer_delay_ms=args.answer_delay_ms)
+    noise = read_pcm16(Path(args.room_noise)) if args.room_noise else b""
+    speaker = AnswerSpeaker(
+        mains, follow_ups, answer_delay_ms=args.answer_delay_ms, room_noise=noise
+    )
     ws_url = args.base_url.replace("http", "ws", 1) + f"{api}/ws/practice-demo?protocol=2"
     print(f"== {name}: {len(question_ids)} questions, streaming at real-time pace", flush=True)
     log = await run_session(
@@ -790,6 +824,10 @@ async def main() -> None:
         help="round-1 questions to ask (default 8: the plan's evaluation baseline; clips cycle)",
     )
     parser.add_argument("--answer-delay-ms", type=int, default=1500)
+    parser.add_argument(
+        "--room-noise",
+        help="16 kHz mono WAV of room noise to send between clips instead of digital silence",
+    )
     parser.add_argument("--delivery", action="store_true", help="keep delivery analysis on")
     parser.add_argument("--skip-evaluation", action="store_true")
     parser.add_argument("--timeout", type=float, default=900.0, help="seconds per interview")

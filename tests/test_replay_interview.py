@@ -125,6 +125,23 @@ def test_round_two_falls_back_to_the_first_main_clip() -> None:
     assert speaker.plays[0].clip_id == "a"
 
 
+def samples(chunk: bytes) -> list[int]:
+    return [v for (v,) in struct.iter_unpack("<h", chunk)]
+
+
+def test_room_noise_fills_the_gaps_and_loops_without_a_jump() -> None:
+    noise = struct.pack("<3h", 5, 6, 7)
+    speaker = AnswerSpeaker([audio("a", 4, value=1000)], [], answer_delay_ms=0, room_noise=noise)
+    assert samples(speaker.next_chunk(0, 8)) == [5, 6, 7, 7, 6, 5, 5, 6]  # mirrored loop
+    speaker.question_shown("q1", 1, at_ms=0)  # ready at sample 0, starts at the next chunk
+    assert samples(speaker.next_chunk(8, 8)) == [1000] * 4 + [5, 6, 7, 7]
+
+
+def test_without_room_noise_the_gaps_stay_digital_silence() -> None:
+    speaker = AnswerSpeaker([audio("a", 4)], [], answer_delay_ms=0)
+    assert samples(speaker.next_chunk(0, 8)) == [0] * 8
+
+
 # -- metrics -------------------------------------------------------------------------------
 
 ORIGIN = 1000
