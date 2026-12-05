@@ -49,9 +49,14 @@ def answered(question: PlannedQuestion, text: str, voiced_ms: int = 9000) -> Ite
 
 
 def reply(
-    gap: str, quote: str = "검출 모델을 학습시키고", question: str = "그 방법을 고른 이유는?"
+    gap: str,
+    quote: str = "검출 모델을 학습시키고",
+    question: str = "그 방법을 고른 이유는?",
+    missing: list[str] | None = None,
 ):
-    return {"gap_type": gap, "answer_quote": quote, "question": question}
+    if missing is None:
+        missing = [] if gap == "none" else [gap]
+    return {"missing_gaps": missing, "gap_type": gap, "answer_quote": quote, "question": question}
 
 
 class RecordingSession(FakeSession):
@@ -120,6 +125,36 @@ async def test_the_reply_may_only_choose_a_gap_allowed_for_the_question() -> Non
     situational_enum = session.schemas[0]["properties"]["gap_type"]["enum"]
     assert "core_task" in situational_enum
     assert "result_check" not in situational_enum and "learning" not in situational_enum
+
+
+async def test_the_schema_lists_the_missing_gaps_first_with_the_allowed_values_only() -> None:
+    session = RecordingSession({"follow_up": reply("reasoning")})
+    await run(session, [answered(main_question(), I_ANSWER)])
+    schema = session.schemas[0]
+    assert list(schema["properties"]) == ["missing_gaps", "gap_type", "answer_quote", "question"]
+    assert schema["required"][0] == "missing_gaps"
+    missing = schema["properties"]["missing_gaps"]
+    allowed = [v for v in schema["properties"]["gap_type"]["enum"] if v != "none"]
+    assert missing["type"] == "array" and missing["uniqueItems"] is True
+    assert (
+        missing["items"]["enum"] == allowed and "none" in schema["properties"]["gap_type"]["enum"]
+    )
+
+
+async def test_none_with_a_non_empty_missing_list_is_retried() -> None:
+    contradictory = reply("none", quote="", question="", missing=["reasoning"])
+    session = FakeSession({"follow_up": [contradictory, reply("reasoning")]})
+    (child,) = await run(session, [answered(main_question(), I_ANSWER)])
+    assert child.subtype == "reasoning"
+    assert session.seeds == [42, 43]
+
+
+async def test_a_gap_that_is_not_in_the_missing_list_is_retried() -> None:
+    inconsistent = reply("concrete_example", missing=["reasoning"])
+    session = FakeSession({"follow_up": [inconsistent, reply("reasoning")]})
+    (child,) = await run(session, [answered(main_question(), I_ANSWER)])
+    assert child.subtype == "reasoning"
+    assert session.seeds == [42, 43]
 
 
 async def test_a_gap_outside_the_allowed_set_is_retried() -> None:
