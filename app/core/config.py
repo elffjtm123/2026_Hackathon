@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
@@ -60,9 +61,6 @@ class Settings(BaseSettings):
     stt_library_path: str = ".models/speech/libspeech.dylib"
     stt_device: str = "auto"
     stt_silence_rms_threshold: float = 0.003
-    stt_experiments_enabled: bool = True
-    stt_experiment_model_dir: str = ".models/stt"
-    stt_experiment_threads: int = Field(default=4, ge=1, le=32)
     pronunciation_provider: str = "alignment"
 
     video_queue_size: int = 1
@@ -77,6 +75,26 @@ class Settings(BaseSettings):
     audio_chunk_ms: int = 750
     module_timeout_seconds: float = 3.0
     max_script_chars: int = 20_000
+    interview_document_max_bytes: int = 10 * 1024 * 1024
+    interview_document_max_pages: int = 50
+    # Total extracted characters across all uploaded files of one request.
+    interview_document_max_chars: int = 30_000
+    interview_document_max_uncompressed_bytes: int = 50 * 1024 * 1024
+    # Wall-clock budget for extracting all files of one request (checked between PDF pages).
+    interview_document_extract_seconds: float = Field(default=10, gt=0)
+    # Cap on decoded size of one PDF content stream; bounds decompression-bomb work.
+    interview_document_max_stream_bytes: int = 2 * 1024 * 1024
+    # Interview plans live only in memory; expired or surplus (oldest first) entries are dropped.
+    interview_plan_ttl_seconds: float = Field(default=2 * 60 * 60, gt=0)
+    interview_store_max_entries: int = Field(default=50, gt=0)
+    interview_plan_timeout_seconds: float = Field(default=300, gt=0, le=600)
+    # Follow-up generation in the round break, model start-up included.
+    interview_follow_up_timeout_seconds: float = Field(default=120, gt=0, le=600)
+    # Answer evaluation after the interview (all questions plus the summary, counted from when
+    # the model is ready); questions left when it runs out become failed items.
+    interview_evaluation_timeout_seconds: float = Field(default=600, gt=0)
+    # An evaluation result is kept this long after it was first delivered to the client.
+    interview_evaluation_delivered_ttl_seconds: float = Field(default=30 * 60, gt=0)
     summary_server_path: str = ".models/llama/llama-server"
     summary_model_path: str = ".models/Qwen3.5-9B-Q4_K_M.gguf"
     summary_timeout_seconds: float = Field(default=600, gt=0, le=600)
@@ -84,9 +102,22 @@ class Settings(BaseSettings):
     min_time_limit_seconds: int = 30
     max_time_limit_seconds: int = 3_600
 
+    # Development only: pin the interview questions to this JSON file (see
+    # app/modules/interview/fixed_questions.py). Rejected outside development so a stray env
+    # var cannot silently pin questions in production.
+    interview_fixed_questions_path: Path | None = None
+
     turn_url: str | None = None
     turn_username: str | None = None
     turn_credential: str | None = None
+
+    @field_validator("interview_fixed_questions_path", mode="before")
+    @classmethod
+    def empty_fixed_questions_path_is_off(cls, value: object) -> object:
+        # `INTERVIEW_FIXED_QUESTIONS_PATH=` (as in .env.example) means unset, not the path ".".
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("jwt_secret")
     @classmethod
@@ -95,6 +126,14 @@ class Settings(BaseSettings):
         if len(value) < 16:
             raise ValueError("JWT_SECRET must contain at least 16 characters")
         return value
+
+    @model_validator(mode="after")
+    def fixed_questions_only_in_development(self) -> "Settings":
+        if self.interview_fixed_questions_path is not None and self.app_env != "development":
+            raise ValueError(
+                "INTERVIEW_FIXED_QUESTIONS_PATH is only allowed when APP_ENV=development"
+            )
+        return self
 
     @model_validator(mode="after")
     def require_production_secret(self) -> "Settings":

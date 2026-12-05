@@ -58,6 +58,29 @@ def test_api_origin_and_invalid_input(client):
     assert not client.app.state.pretrained_pulse.request_active
 
 
+@pytest.mark.parametrize(
+    ("owner", "code"),
+    [
+        ("summary", "SUMMARY_BUSY"),
+        ("interview_plan", "INTERVIEW_BUSY"),
+        ("interview_evaluation", "INTERVIEW_BUSY"),
+    ],
+)
+def test_infer_is_rejected_while_an_offline_job_owns_the_models(client, owner, code):
+    client.app.state.model_execution.owner = owner
+    headers = {"origin": "http://testserver", "content-type": "application/octet-stream"}
+    response = client.post("/api/v1/pulse/infer", content=packet(), headers=headers)
+    assert (response.status_code, response.json()["error"]["code"]) == (409, code)
+
+
+def test_infer_is_not_rejected_while_a_session_borrows_the_generation_model(client, monkeypatch):
+    """The round break is an explicit exception: pulse keeps being measured then."""
+    monkeypatch.setattr(type(client.app.state.model_execution), "generation_active", True)
+    headers = {"origin": "http://testserver", "content-type": "application/octet-stream"}
+    response = client.post("/api/v1/pulse/infer", content=packet(), headers=headers)
+    assert response.json().get("error", {}).get("code") not in {"INTERVIEW_BUSY", "SUMMARY_BUSY"}
+
+
 def test_missing_model_is_explicit(client, tmp_path):
     client.app.state.pretrained_pulse.directory = tmp_path
     headers = {"origin": "http://testserver", "content-type": "application/octet-stream"}
@@ -223,3 +246,40 @@ def test_bundled_model_checksum_is_enforced(tmp_path, monkeypatch):
     frames = np.zeros((91, 72, 72, 3), dtype=np.uint8)
     with pytest.raises(ValueError, match="PULSE_MODEL_CHECKSUM_MISMATCH"):
         runner._run(times, frames, "ma_ubfc_tscan")
+
+
+async def test_infer_keeps_working_through_a_sessions_round_break(tmp_path, monkeypatch) -> None:
+    from uuid import uuid4
+
+    from app.ai.model_execution import ModelExecution
+    from app.core.errors import AppError
+
+    class Runtime:
+        async def start(self) -> None:
+            pass
+
+        async def stop(self) -> None:
+            pass
+
+    execution = ModelExecution(Runtime())
+    pulse = PretrainedPulse(str(tmp_path))
+    pulse.execution = execution
+    monkeypatch.setattr(pulse, "available", lambda *a: True)
+    monkeypatch.setattr("app.services.pretrained_pulse.read_pulse_packet", lambda *a: (None, None))
+    monkeypatch.setattr(pulse, "_run", lambda *args: {"ok": True})
+    session = uuid4()
+    await execution.start_session(session)
+    assert await pulse.infer(b"x") == {"ok": True}
+    await execution.suspend_session(session)  # suspended
+    assert await pulse.infer(b"x") == {"ok": True}
+    async with execution.borrowing(session):  # the generation model is loaded
+        assert await pulse.infer(b"x") == {"ok": True}
+    await execution.resume_session(session)
+    assert await pulse.infer(b"x") == {"ok": True}
+    await execution.stop_session(session)
+    for kind in ("summary", "interview_plan", "interview_evaluation"):
+        execution.reserve_offline(kind)  # no practice session runs: still refused
+        with pytest.raises(AppError) as refused:
+            await pulse.infer(b"x")
+        assert refused.value.code == "INTERVIEW_BUSY"
+        execution.release_offline(kind)

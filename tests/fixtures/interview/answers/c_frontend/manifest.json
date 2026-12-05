@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "clips": [
+    {
+      "id": "good",
+      "kind": "good",
+      "file": "good.wav",
+      "slot": 0,
+      "role": "main",
+      "expected_reason": "silence",
+      "text": "학교 동아리에서 학사 안내 웹 서비스의 화면을 맡아 만들었습니다. 첫 화면이 느리다는 의견이 많아서 제가 번들 크기를 분석해 보니 쓰지 않는 라이브러리가 절반이었습니다. 필요한 부분만 나눠서 불러오게 바꿔 첫 화면이 이 초 빨라졌고, 이 일로 사용자가 느끼는 속도를 숫자로 확인하는 습관을 갖게 되었습니다.",
+      "duration_ms": 22060,
+      "speech_segments_ms": [
+        [
+          300,
+          21560
+        ]
+      ]
+    },
+    {
+      "id": "short",
+      "kind": "short",
+      "file": "short.wav",
+      "slot": 1,
+      "role": "main",
+      "expected_reason": "silence",
+      "text": "네, 배우면서 열심히 하겠습니다.",
+      "duration_ms": 3200,
+      "speech_segments_ms": [
+        [
+          300,
+          2700
+        ]
+      ]
+    },
+    {
+      "id": "generic",
+      "kind": "generic",
+      "file": "generic.wav",
+      "slot": 2,
+      "role": "main",
+      "expected_reason": "silence",
+      "text": "저는 새로운 것을 배우는 것을 좋아하고 항상 최선을 다합니다. 팀 안에서도 소통을 중요하게 생각하며, 맡은 일에 책임을 다하려고 합니다.",
+      "duration_ms": 10380,
+      "speech_segments_ms": [
+        [
+          300,
+          9880
+        ]
+      ]
+    },
+    {
+      "id": "pause",
+      "kind": "pause",
+      "file": "pause.wav",
+      "slot": 3,
+      "role": "main",
+      "expected_reason": "silence",
+      "text": "접근성 점검에서 키보드로 쓸 수 없는 화면이 많다는 것을 알게 되었습니다. 우선 문제가 있는 화면을 하나씩 목록으로 만들었습니다. 그다음 버튼과 입력 칸에 순서와 이름을 붙이고, 팀원들과 점검 기준표를 만들어 새 화면에도 적용하게 했습니다.",
+      "duration_ms": 20940,
+      "speech_segments_ms": [
+        [
+          300,
+          9560
+        ],
+        [
+          12560,
+          20440
+        ]
+      ]
+    },
+    {
+      "id": "none",
+      "kind": "none",
+      "file": null,
+      "slot": 4,
+      "role": "main",
+      "expected_reason": "no_response",
+      "text": ""
+    },
+    {
+      "id": "pause_long",
+      "kind": "pause_long",
+      "file": "pause_long.wav",
+      "slot": 5,
+      "role": "main",
+      "expected_reason": "silence",
+      "text": "접근성 점검에서 키보드로 쓸 수 없는 화면이 많다는 것을 알게 되었습니다. 우선 문제가 있는 화면을 하나씩 목록으로 만들었습니다. 그다음 버튼과 입력 칸에 순서와 이름을 붙이고, 팀원들과 점검 기준표를 만들어 새 화면에도 적용하게 했습니다.",
+      "expect_premature": true,
+      "duration_ms": 23540,
+      "speech_segments_ms": [
+        [
+          300,
+          9560
+        ],
+        [
+          15160,
+          23040
+        ]
+      ]
+    },
+    {
+      "id": "follow_up",
+      "kind": "good",
+      "file": "follow_up.wav",
+      "slot": null,
+      "role": "follow_up",
+      "expected_reason": "silence",
+      "text": "번들 크기는 분석 도구로 전후를 비교했고, 첫 화면이 뜨는 시간은 브라우저 개발자 도구로 다섯 번 재서 평균을 냈습니다.",
+      "duration_ms": 9340,
+      "speech_segments_ms": [
+        [
+          300,
+          8840
+        ]
+      ]
+    }
+  ]
+}

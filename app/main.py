@@ -13,16 +13,18 @@ from fastapi.responses import JSONResponse
 
 from app.ai.base import GazeAdapter, SpeechAdapter
 from app.ai.http import HTTPGazeAdapter, HTTPSpeechAdapter
+from app.ai.interview_llm import InterviewLlm
+from app.ai.local_llm import LocalLlm
 from app.ai.local_stt import create_local_qwen_speech_adapter as create_local_qwen_speech_adapter
 from app.ai.model_execution import ModelExecution
 from app.ai.script_summary import LocalScriptSummarizer
 from app.ai.uniface_gaze import UnavailableGazeAdapter
 from app.api.health import router as health_router
 from app.api.v1.auth import router as auth_router
+from app.api.v1.interview import router as interview_router
 from app.api.v1.pulse import router as pulse_router
 from app.api.v1.scripts import router as scripts_router
 from app.api.v1.sessions import router as sessions_router
-from app.api.v1.stt_experiments import router as stt_experiments_router
 from app.api.v1.websocket import router as websocket_router
 from app.core.config import (
     KNOWN_WEAK_SECRETS,
@@ -38,10 +40,8 @@ from app.realtime.events import ModuleStatus
 from app.realtime.registry import PipelineRegistry
 from app.realtime.state import SessionStateStore
 from app.realtime.webrtc import WebRTCManager
-from app.services.experiment_exclusion import ExperimentExclusion
-from app.services.live_stt import LiveSpeechManager
+from app.services.interview_store import InterviewStore
 from app.services.pretrained_pulse import PretrainedPulse
-from app.services.stt_experiments import ExperimentManager
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +122,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.settings = settings
         app.state.model_execution = execution
         app.state.script_summarizer = LocalScriptSummarizer(settings, execution)
+        app.state.local_llm = LocalLlm(settings)
+        app.state.interview_llm = InterviewLlm(
+            app.state.local_llm,
+            timeout_seconds=settings.interview_plan_timeout_seconds,
+            evaluation_timeout_seconds=settings.interview_evaluation_timeout_seconds,
+        )
+        app.state.interview_store = InterviewStore(
+            settings.interview_plan_ttl_seconds,
+            settings.interview_store_max_entries,
+            delivered_ttl_seconds=settings.interview_evaluation_delivered_ttl_seconds,
+        )
+        # interview_id -> the running evaluation task (DELETE cancels it)
+        app.state.interview_evaluations = {}
         app.state.live_sessions = set()
+        app.state.interview_document_gate = asyncio.Semaphore(1)
         app.state.database = database
         app.state.state_store = state_store
         app.state.gaze = gaze
@@ -153,16 +167,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         app.state.webrtc = WebRTCManager(settings)
         app.state.websocket_counts = {}
-        app.state.stt_experiments = ExperimentManager(settings, speech, execution)
-        app.state.live_speech = LiveSpeechManager(settings, speech)
-        app.state.experiment_exclusion = ExperimentExclusion(
-            experiments=app.state.stt_experiments,
-            live_speech=app.state.live_speech,
-            execution=execution,
-            pipelines=app.state.pipelines,
-            webrtc=app.state.webrtc,
-        )
         app.state.pretrained_pulse = PretrainedPulse(settings.pulse_model_dir)
+        app.state.pretrained_pulse.execution = execution
         pulse_cleanup = asyncio.create_task(app.state.pretrained_pulse.idle_cleanup())
         # Guards the check-then-increment of websocket_counts across concurrent handshakes.
         app.state.websocket_lock = asyncio.Lock()
@@ -174,8 +180,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             pulse_cleanup.cancel()
             await asyncio.gather(pulse_cleanup, return_exceptions=True)
             await app.state.pretrained_pulse.close()
-            await app.state.stt_experiments.close()
-            await app.state.live_speech.close()
             await app.state.script_summarizer.close()
             await app.state.webrtc.close()
             try:
@@ -250,8 +254,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth_router, prefix=settings.api_prefix)
     app.include_router(sessions_router, prefix=settings.api_prefix)
     app.include_router(scripts_router, prefix=settings.api_prefix)
+    app.include_router(interview_router, prefix=settings.api_prefix)
     app.include_router(websocket_router, prefix=settings.api_prefix)
-    app.include_router(stt_experiments_router, prefix=settings.api_prefix)
     app.include_router(pulse_router, prefix=settings.api_prefix)
     return app
 

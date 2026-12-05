@@ -13,6 +13,15 @@ from tests.fake_ai import FakeGazeAdapter, FakeRealtimeModelProcess, FakeSpeechA
 
 
 @pytest.fixture(autouse=True)
+def no_fixed_interview_questions(monkeypatch):
+    """A developer's INTERVIEW_FIXED_QUESTIONS_PATH (env or .env) must not pin test questions.
+
+    An empty environment value outranks .env and means "off" for this setting.
+    """
+    monkeypatch.setenv("INTERVIEW_FIXED_QUESTIONS_PATH", "")
+
+
+@pytest.fixture(autouse=True)
 def windows_test_executables(monkeypatch):
     """Run POSIX-shebang test fixtures through Python on Windows, not in production."""
     if os.name != "nt":

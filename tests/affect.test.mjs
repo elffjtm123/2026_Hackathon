@@ -182,3 +182,28 @@ test('browser POS estimates are each recorded, so the pulse trend survives a fal
  recorder.pulse({...pos,bpm:85,diagnostics:{resets:0,totalFrames:320}},3000);
  assert.deepEqual(recorder.snapshot().pulses.map(p=>p.bpm),[82,84,85]);
 });
+
+test('interview dialog puts the answer evaluation first and keeps the delivery part short, presentation dialog is unchanged',async()=>{
+ const {SessionInsights}=await server.ssrLoadModule('/src/features/affect/SessionInsights.tsx');
+ const {signals,metrics}=session({});
+ const summary={...summaryFor(metrics),averageSyllablesPerMinute:400,gazeAwayRatio:.1,gazeCoverageRatio:.9,gazeStatus:'ok',speechStatus:'ok',fillerStatus:'ok',fillerWordCounts:{}};
+ const answer={overview:'전체 총평입니다.',strengths:['근거가 구체적'],improvements:['결론을 먼저'],nextGoals:['수치 예시 추가']};
+ const html=renderToStaticMarkup(createElement(SessionInsights,{summary,signals,scriptless:true,interview:{answer,note:'2개 질문은 부분 평가입니다.',openKey:'s1:complete'}}));
+ const dialog=html.slice(html.indexOf('<dialog'));
+ for(const word of ['답변 평가','잘한 점','고칠 점','다음 연습 목표','근거가 구체적','부분 평가','말하기 분석','말하기 연습 목표','말하기에서 좋았던 점'])assert.match(dialog,new RegExp(word));
+ assert.match(dialog,/전체 총평입니다\./);
+ assert.ok(dialog.indexOf('답변 평가')<dialog.indexOf('전체 총평입니다.')&&dialog.indexOf('전체 총평입니다.')<dialog.indexOf('잘한 점'));
+ assert.ok(dialog.indexOf('답변 평가')<dialog.indexOf('목소리 활성도'));
+ assert.ok(dialog.indexOf('근거가 구체적')<dialog.indexOf('말하기 분석'));
+ assert.doesNotMatch(dialog,/잘된 점|발표 평가|coaching-intro/);
+ assert.doesNotMatch(dialog,/다음 연습 목표.*다음 연습 목표/s);
+ assert.ok((dialog.match(/<li>/g)??[]).length<=3+2*3);
+ const oldHtml=renderToStaticMarkup(createElement(SessionInsights,{summary,signals,scriptless:true,interview:{answer:{...answer,overview:''},note:null,openKey:'s1:complete'}}));
+ assert.doesNotMatch(oldHtml,/coaching-overview/);
+ const none=renderToStaticMarkup(createElement(SessionInsights,{summary,signals,scriptless:true,interview:{answer:null,note:'답변 평가를 받지 못해 말하기 분석만 보여 드립니다.',openKey:'s1:failed'}}));
+ assert.match(none.slice(none.indexOf('<dialog')),/답변 평가를 받지 못해/);
+ assert.match(none,/최종 피드백 다시 보기/);
+ const plain=renderToStaticMarkup(createElement(SessionInsights,{summary,signals}));
+ assert.doesNotMatch(plain,/답변 평가|말하기 분석/);
+ assert.match(plain,/잘된 점|확인할 점/);assert.match(plain,/발표 평가나 사람의 능력 판정/);assert.match(plain,/coaching-intro/);
+});

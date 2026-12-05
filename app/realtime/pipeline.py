@@ -13,6 +13,7 @@ from app.ai.model_execution import ModelExecution
 from app.core.config import Settings
 from app.modules.delivery.analyzer import DeliveryAnalyzer
 from app.modules.gaze.service import GazeStabilizer
+from app.modules.interview.questions import FinalUtterance as InterviewFinal
 from app.modules.pronunciation.service import estimate_stt_pronunciation_accuracy
 from app.modules.script_sync.service import ScriptSyncService, analyze_script
 from app.modules.speech.analysis import (
@@ -24,7 +25,7 @@ from app.modules.speech.analysis import (
 from app.modules.speech.segments import CutReason, FinalUtterance, SpeechSegmenter
 from app.realtime.aggregator import FeedbackAggregator
 from app.realtime.events import RealtimeEvent
-from app.realtime.experiment_recorder import ExperimentRecorder
+from app.realtime.interview_run import InterviewRun
 from app.realtime.queues import DropOldestQueue
 from app.realtime.state import SessionStateStore
 
@@ -32,6 +33,10 @@ Subscriber = Callable[[RealtimeEvent], Awaitable[None]]
 logger = logging.getLogger(__name__)
 # Audio time between display-only previews of the utterance still being spoken.
 PARTIAL_INTERVAL_MS = 1500
+# After a round break, audio is judged by where it sits between the break's start and the
+# resume (see `_stale_audio_before`); in a short break it may be this far behind the resume
+# (capture lag, 200 ms packets stamped at their start, transport).
+RESUME_AUDIO_LAG_MS = 2500
 
 
 def _delivery_counts(text: str) -> tuple[int, int]:
@@ -72,6 +77,7 @@ class SessionPipeline:
         self.last_audio_activity_ms = 0
         self.latest_audio_end_ms = 0
         self.speech_waiting = False
+        self.speech_in_flight = False  # the speech worker holds an utterance it has not finished
         # One STT inference at a time; finals wait for an in-flight preview, previews never wait.
         self.stt_lock = asyncio.Lock()
         self.partial_task: asyncio.Task[None] | None = None
@@ -87,9 +93,21 @@ class SessionPipeline:
         self._sequence_lock = asyncio.Lock()
         self._stop_lock = asyncio.Lock()
         self.completed_report: dict[str, Any] | None = None
-        # Set only for a live STT model-comparison session.
-        self.experiment: ExperimentRecorder | None = None
+        # Set only for an interview with questions; fed frames/finals, started when running.
+        self.interview: InterviewRun | None = None
+        # Called just before session.completed is sent, so a client reacting to that event
+        # no longer finds the session counted as active (the socket handler's own cleanup
+        # runs a moment later).
+        self.on_completing: Callable[[], None] | None = None
         self.phase = "preparing"
+        # Round break: None, "suspending", "suspended" or "resuming" (see suspend()).
+        self.break_state: str | None = None
+        self._break_started_ms = 0
+        self._audio_resync = False  # the first audio after a break may skip ahead
+        self._resumed_ms = 0
+        self._stale_audio_logged = False
+        self._utterance_counter = 0  # utterance ids keep counting across segmenters
+        self._drain_lock = asyncio.Lock()
         self.protocol = 1
         self.running_started_ms: int | None = None
         self.audio_origin_ms = 0
@@ -125,9 +143,12 @@ class SessionPipeline:
         )
 
     def _speech_needed(self) -> bool:
-        """Speech runs for its own feedback or, via the transcript counts, for delivery."""
-        return self._feedback_speech_enabled() or bool(
-            self.analysis_settings.get("delivery_enabled", True)
+        """Speech runs for its own feedback, for delivery's transcript counts, or for an
+        interview (its frames and transcripts drive the questions whatever the toggles say)."""
+        return (
+            self._feedback_speech_enabled()
+            or bool(self.analysis_settings.get("delivery_enabled", True))
+            or self.interview is not None
         )
 
     async def start(self) -> None:
@@ -153,12 +174,24 @@ class SessionPipeline:
                 raise ValueError("MODEL_UNAVAILABLE_OR_BUSY")
         self.running = True
         self.started_monotonic = time.monotonic()
+        self._start_workers()
+        await self.state_store.set(self.session_id, {"status": "active", **self.metrics()})
+
+    def _start_workers(self) -> None:
         self.tasks = [
             asyncio.create_task(self._video_worker(), name=f"video-{self.session_id}"),
             asyncio.create_task(self._audio_worker(), name=f"audio-{self.session_id}"),
             asyncio.create_task(self._speech_worker(), name=f"speech-{self.session_id}"),
         ]
-        await self.state_store.set(self.session_id, {"status": "active", **self.metrics()})
+
+    def _models_unavailable(self) -> bool:
+        return any(
+            enabled and hasattr(adapter, "reason")
+            for enabled, adapter in [
+                (self.analysis_settings.get("gaze_enabled", True), self.gaze),
+                (self._speech_needed(), self.speech),
+            ]
+        )
 
     async def start_calibration(self) -> None:
         if self.phase not in {"preparing", "calibrating", "running"}:
@@ -198,8 +231,45 @@ class SessionPipeline:
                 "audio_origin_ms": self.audio_origin_ms,
             },
         )
+        if self.interview is not None:
+            # The first question appears only now, when the user's answers can be heard.
+            await self.interview.start(self.audio_origin_ms)
+
+    async def _drop_media_during_break(self, media: MediaPayload) -> None:
+        """Media sent while the break is on (the client may not know yet) is not an error.
+
+        Audio is acknowledged and its position remembered, so a client that kept sending
+        continues seamlessly after the break; video is dropped silently.
+        """
+        if media.format != "pcm16":
+            return
+        if media.sequence > self.media_sequences["pcm16"]:
+            self.media_sequences["pcm16"] = media.sequence
+            self.next_audio_sample = max(
+                self.next_audio_sample, media.start_sample + media.sample_count
+            )
+            self.media_timestamps["pcm16"] = max(self.media_timestamps["pcm16"], media.timestamp_ms)
+        await self.emit(
+            "media.ack",
+            self.elapsed_ms(),
+            {"media_type": "audio", "accepted_sequence": media.sequence},
+        )
+
+    def _stale_audio_before(self) -> int:
+        """First timestamp the audio after a break may have.
+
+        A client whose sample counter kept running sends audio stamped near the resume, minus
+        its capture lag; one whose counter stalled sends audio stamped near the break's start.
+        The halfway point separates them. In a short break it is never stricter than the
+        resume minus `RESUME_AUDIO_LAG_MS`.
+        """
+        half = self._break_started_ms + (self._resumed_ms - self._break_started_ms) // 2
+        return min(half, self._resumed_ms - RESUME_AUDIO_LAG_MS)
 
     async def accept_media(self, media: MediaPayload) -> None:
+        if self.break_state is not None and self.phase in {"running", "suspended"}:
+            await self._drop_media_during_break(media)
+            return
         if not self.accepting or (media.format == "pcm16" and self.phase != "running"):
             raise ValueError("INVALID_SESSION_STATE")
         kind = media.format
@@ -218,6 +288,20 @@ class SessionPipeline:
                 {"media_type": "audio", "accepted_sequence": media.sequence},
             )
             return
+        resync = kind == "pcm16" and self._audio_resync
+        if resync and media.timestamp_ms < self._stale_audio_before():
+            # Stamped in the break: the client's sample counter stalled with it. Not an error;
+            # drop it (acked, position remembered) and keep waiting for real-time audio.
+            await self._drop_media_during_break(media)
+            if not self._stale_audio_logged:
+                # The client broke the contract (its sample counter stalled): not an error to
+                # it, but the report must show that this part of the audio was lost.
+                self._stale_audio_logged = True
+                self.incomplete = True
+                logger.warning(
+                    "audio_from_the_break_dropped", extra={"session_id": self.session_id}
+                )
+            return
         if (
             media.timestamp_ms > self.elapsed_ms() + 1000
             or media.timestamp_ms < self.media_timestamps[kind]
@@ -226,7 +310,11 @@ class SessionPipeline:
             raise ValueError("INVALID_MEDIA_TIMESTAMP")
         if media.sequence <= last or (
             kind == "pcm16"
-            and (media.sequence != last + 1 or media.start_sample != self.next_audio_sample)
+            and (
+                media.start_sample < self.next_audio_sample
+                if resync  # the client may have stopped sending during the break
+                else media.sequence != last + 1 or media.start_sample != self.next_audio_sample
+            )
         ):
             self.incomplete = True
             raise ValueError("MEDIA_SEQUENCE_GAP")
@@ -240,13 +328,12 @@ class SessionPipeline:
             except asyncio.TimeoutError as exc:
                 self.incomplete = True
                 raise ValueError("AUDIO_QUEUE_FULL") from exc
-            self.next_audio_sample += media.sample_count
+            self.next_audio_sample = media.start_sample + media.sample_count
+            self._audio_resync = False
             self.audio_receipts[media.sequence] = receipt
             if len(self.audio_receipts) > 32:
                 del self.audio_receipts[min(self.audio_receipts)]
         self.media_sequences[kind] = media.sequence
-        if self.experiment is not None:
-            self.experiment.record_audio_queue(self.audio_queue.qsize())
         self.media_timestamps[kind] = media.timestamp_ms
         if kind == "pcm16":
             await self.emit(
@@ -280,6 +367,113 @@ class SessionPipeline:
             self.incomplete = True
             return False
 
+    def _clear_queues(self) -> None:
+        for queue in [self.audio_queue, self.speech_queue, self.video_queue.queue]:
+            while not queue.empty():
+                queue.get_nowait()
+                queue.task_done()
+
+    async def _drain_workers(self) -> bool:
+        """Stop the workers after the accepted audio is processed, speech tail included.
+
+        Returns True when the grace period ran out first. Video is replaceable and just
+        cancelled. A no-op when the workers are already down (suspended).
+        """
+        async with self._drain_lock:
+            if not self.tasks:
+                return False
+            self.tasks[0].cancel()
+
+            async def drain() -> None:
+                await self.audio_queue.put(
+                    MediaPayload(self.session_id, self.elapsed_ms(), b"", format="flush")
+                )
+                await self.audio_queue.join()
+                await self.speech_queue.join()
+
+            timed_out = False
+            try:
+                await asyncio.wait_for(drain(), timeout=self.settings.pipeline_grace_seconds)
+            except asyncio.TimeoutError:
+                timed_out = True
+                logger.warning("pipeline_grace_timeout", extra={"session_id": self.session_id})
+            if self.partial_task is not None:
+                self.tasks.append(self.partial_task)
+                self.partial_task = None
+            for task in self.tasks:
+                task.cancel()
+            await asyncio.gather(*self.tasks, return_exceptions=True)
+            self.tasks.clear()
+            return timed_out
+
+    async def suspend(self) -> None:
+        """Round break: stop the realtime models but keep the session (and its report) alive.
+
+        New media is dropped from now on. The speech received so far is transcribed first (the
+        same drain `stop` does), then the workers stop and `execution.suspend_session` stops the
+        realtime runtime while the session keeps owning the models. The aggregator, gaze
+        calibration, timeline and session clock stay as they are; the break is left out of the
+        observation time when `resume` (or `stop`) closes it. `stop` works at any point of it.
+        """
+        if self.phase != "running" or self.break_state is not None:
+            raise ValueError("INVALID_SESSION_STATE")
+        self.break_state = "suspending"
+        self.accepting = False
+        self._break_started_ms = self.elapsed_ms()
+        if await self._drain_workers():
+            self.incomplete = True
+        self._clear_queues()  # what a grace timeout left behind must not reach round two
+        if self.segmenter is not None:
+            self._utterance_counter = self.segmenter.counter
+            self.segmenter = None
+        self.gaze_stabilizer.bridge_gap()  # the calibration survives the break
+        if self.execution is not None and self._execution_acquired:
+            await self.execution.suspend_session(self.session_id)
+        if self.phase != "running":
+            return  # stop() got there first
+        self.break_state = "suspended"
+        self.phase = "suspended"
+        await self.emit("session.suspended", self.elapsed_ms(), {})
+
+    async def resume(self) -> None:
+        """End the round break: restart the realtime models and workers and accept media again.
+
+        The audio timeline is unchanged (`audio_origin_ms` and sample numbers keep counting
+        with the session clock); the first audio after this may skip ahead over what the client
+        did not send during the break.
+        """
+        if self.phase != "suspended" or self.break_state != "suspended":
+            raise ValueError("INVALID_SESSION_STATE")
+        self.break_state = "resuming"
+        if self.execution is not None and self._execution_acquired:
+            await self.execution.resume_session(self.session_id)
+        if self.phase != "suspended":
+            return  # stop() got there first
+        if self._models_unavailable():
+            if self.execution is not None and self._execution_acquired:
+                await self.execution.stop_session(self.session_id)
+                self._execution_acquired = False
+            raise ValueError("MODEL_UNAVAILABLE_OR_BUSY")
+        now = self.elapsed_ms()
+        self.aggregator.exclude(self._break_started_ms, now)
+        if self.delivery is not None:
+            self.delivery.mark_gap(self._break_started_ms, now)
+        self.last_audio_activity_ms = now
+        self.speech_waiting = False
+        self.partial_last_end_ms = None
+        self._audio_resync = True
+        self._resumed_ms = now
+        self._stale_audio_logged = False
+        self._start_workers()
+        self.accepting = True
+        self.phase = "running"
+        self.break_state = None
+        await self.emit(
+            "session.resumed",
+            self.elapsed_ms(),
+            {"audio_origin_ms": self.audio_origin_ms, "break_ms": now - self._break_started_ms},
+        )
+
     async def stop(self) -> dict[str, Any]:
         async with self._stop_lock:
             if self.completed_report is not None:
@@ -289,38 +483,22 @@ class SessionPipeline:
             running_end_ms = self.elapsed_ms()
             self.phase = "draining"
             incomplete = self.incomplete
+            if self.interview is not None:
+                # Ends the current question as "stopped"; finals still draining attach to it.
+                await self.interview.stop()
             if self.running:
                 if self.protocol == 2:
                     await self.emit("session.draining", self.elapsed_ms(), self.metrics())
-                # Video is replaceable; accepted audio must be drained, including its tail.
-                self.tasks[0].cancel()
-
-                async def drain() -> None:
-                    await self.audio_queue.put(
-                        MediaPayload(self.session_id, self.elapsed_ms(), b"", format="flush")
-                    )
-                    await self.audio_queue.join()
-                    await self.speech_queue.join()
-
-                try:
-                    await asyncio.wait_for(
-                        drain(),
-                        timeout=self.settings.pipeline_grace_seconds,
-                    )
-                except asyncio.TimeoutError:
+                if await self._drain_workers():
                     incomplete = True
-                    logger.warning(
-                        "pipeline_grace_timeout",
-                        extra={"session_id": self.session_id},
-                    )
-                if self.partial_task is not None:
-                    self.tasks.append(self.partial_task)
-                    self.partial_task = None
-                for task in self.tasks:
-                    task.cancel()
-                await asyncio.gather(*self.tasks, return_exceptions=True)
-                self.tasks.clear()
                 self.running = False
+
+            if self.break_state is not None:
+                # Stopped during the break: it ends here and is not observation time.
+                self.aggregator.exclude(self._break_started_ms, running_end_ms)
+                if self.delivery is not None:
+                    self.delivery.mark_gap(self._break_started_ms, running_end_ms)
+                self.break_state = None
 
             delivery_metrics = self._delivery_metrics()
             report = {
@@ -335,13 +513,10 @@ class SessionPipeline:
                 "delivery_metrics": delivery_metrics,
             }
             self.segmenter = None
-            if self.experiment is not None:
-                report["comparison"] = self.experiment.summary(self.video_queue.stats.dropped)
+            if self.interview is not None and self.interview.started:
+                report["interview_items"] = self.interview.finalize()
             self.audio_receipts.clear()
-            for queue in [self.audio_queue, self.speech_queue, self.video_queue.queue]:
-                while not queue.empty():
-                    queue.get_nowait()
-                    queue.task_done()
+            self._clear_queues()
             if self.execution is not None and self._execution_acquired:
                 await self.execution.stop_session(self.session_id)
                 self._execution_acquired = False
@@ -360,6 +535,8 @@ class SessionPipeline:
                     name: module.model_dump()
                     for name, module in self.execution.runtime.modules.items()
                 }
+            if self.on_completing is not None:
+                self.on_completing()
             await self.emit("session.completed", self.elapsed_ms(), data)
             return report
 
@@ -372,8 +549,6 @@ class SessionPipeline:
         module: str = "system",
         level: str = "info",
     ) -> RealtimeEvent:
-        if event_name == "error" and self.experiment is not None:
-            self.experiment.record_error(str(data.get("code", "UNKNOWN")))
         async with self._sequence_lock:
             self.sequence += 1
             event = RealtimeEvent(
@@ -465,8 +640,14 @@ class SessionPipeline:
                 if self.segmenter is None:
                     self.segmenter = SpeechSegmenter(
                         silence_rms_threshold=self.settings.stt_silence_rms_threshold,
-                        observe_frame=self._observe_delivery_frame,
+                        observe_frame=self._observe_frame,
                     )
+                    self.segmenter.counter = self._utterance_counter
+                    if media.format == "pcm16":
+                        # After a break the first audio starts wherever the client got to.
+                        self.segmenter.next_sample = self.segmenter.pending_start = (
+                            media.start_sample
+                        )
                 segments = (
                     self.segmenter.flush()
                     if media.format == "flush"
@@ -540,7 +721,6 @@ class SessionPipeline:
         """Preview the running utterance unless that could delay a final; skips are not queued."""
         if (
             self.phase != "running"
-            or self.experiment is not None
             or not self._feedback_speech_enabled()
             or self.segmenter is None
             or (self.partial_task is not None and not self.partial_task.done())
@@ -574,7 +754,7 @@ class SessionPipeline:
         )
 
     async def _emit_partial(self, media: MediaPayload) -> None:
-        """Display-only: never reaches the aggregator, script sync, delivery or experiments."""
+        """Display-only: never reaches the aggregator, script sync or delivery."""
         try:
             async with self.stt_lock:
                 result = await self.speech.infer(media)
@@ -618,15 +798,14 @@ class SessionPipeline:
     async def _speech_worker(self) -> None:
         while True:
             media = await self.speech_queue.get()
+            self.speech_in_flight = True
             observed = False
             try:
                 if not self._feedback_speech_enabled():
-                    # Delivery still needs the transcript for its counts, but no feedback is shown.
-                    if (
-                        self.delivery is not None
-                        and not self.delivery_failed
-                        and media.format == "pcm16"
-                    ):
+                    # Delivery (or an interview) still needs the transcript, but no feedback
+                    # is shown.
+                    delivery_wanted = self.delivery is not None and not self.delivery_failed
+                    if media.format == "pcm16" and (delivery_wanted or self.interview is not None):
                         try:
                             async with self.stt_lock:
                                 transcript = (await self.speech.infer(media)).transcript or ""
@@ -636,6 +815,13 @@ class SessionPipeline:
                                 extra={"session_id": self.session_id},
                             )
                             transcript = ""
+                        self._notify_interview_final(
+                            media.utterance_id or "",
+                            media.timestamp_ms,
+                            media.end_ms if media.end_ms is not None else media.timestamp_ms,
+                            media.voiced_ms or 0,
+                            transcript.strip(),
+                        )
                         await self._observe_delivery_utterance(
                             media, *_delivery_counts(transcript.strip())
                         )
@@ -661,6 +847,9 @@ class SessionPipeline:
                     if media.voiced_ms is not None
                     else round(float(result.metrics.get("duration_sec", 0) or 0) * 1000),
                     (result.transcript or "").strip(),
+                )
+                self._notify_interview_final(
+                    final.utterance_id, final.start_ms, final.end_ms, final.voiced_ms, final.text
                 )
                 metrics = analyze_utterance(
                     final,
@@ -708,7 +897,28 @@ class SessionPipeline:
                 if not observed:
                     await self._observe_delivery_utterance(media, 0, 0)
             finally:
+                self.speech_in_flight = False
                 self.speech_queue.task_done()
+
+    def pending_finals(self) -> int:
+        """Finals still on their way for utterances that have started: the one being spoken
+        plus those queued or being transcribed. Utterances that cannot become finals (audio
+        not yet segmented) are not counted; the conductor's wait cap covers such gaps."""
+        segmenter = self.segmenter
+        speaking = 1 if segmenter is not None and segmenter.speaking else 0
+        return speaking + self.speech_queue.qsize() + (1 if self.speech_in_flight else 0)
+
+    def _observe_frame(self, start_ms: int, end_ms: int, rms: float, voiced: bool) -> None:
+        """The segmenter's per-frame observation point, shared by delivery and the interview."""
+        self._observe_delivery_frame(start_ms, end_ms, rms, voiced)
+        if self.interview is not None:
+            self.interview.observe_frame(start_ms, end_ms, voiced)
+
+    def _notify_interview_final(
+        self, utterance_id: str, start_ms: int, end_ms: int, voiced_ms: int, text: str
+    ) -> None:
+        if self.interview is not None and text:
+            self.interview.on_final(InterviewFinal(utterance_id, start_ms, end_ms, text, voiced_ms))
 
     def _observe_delivery_frame(self, start_ms: int, end_ms: int, rms: float, voiced: bool) -> None:
         if self.delivery is None or self.delivery_failed:
@@ -772,8 +982,6 @@ class SessionPipeline:
     async def _handle_result(self, result: AIResult) -> None:
         if self.phase not in {"running", "draining"}:
             return
-        if self.experiment is not None:
-            self.experiment.record_result(result, self.elapsed_ms())
         if not self.aggregator.add(result):
             return
         if result.source == "speech_rate":
