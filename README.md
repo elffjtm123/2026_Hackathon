@@ -6,7 +6,7 @@
 
 - **백엔드**: FastAPI + SQLAlchemy(async) + WebSocket/WebRTC, 로컬 AI 추론
 - **프론트엔드**: React 19 + Vite + TypeScript (해시 라우트: 기본 연습 화면, 로컬 실험 화면)
-- **AI**: MediaPipe Face Landmarker + MobileGaze(시선), Qwen3-ASR 0.6B(음성 인식), Qwen3.5-9B(대본 요약)
+- **AI**: MediaPipe Face Landmarker + MobileGaze(시선), Qwen3-ASR 0.6B(음성 인식), Qwen3.5-9B(대본 요약, 면접 질문·추가 질문·답변 평가)
 - **모드**: 발표(presentation) / 면접(interview)
 
 ---
@@ -22,14 +22,24 @@
 | 대본 요약 힌트 | 문장 묶음별 한 줄 힌트를 로컬 LLM으로 생성하거나 직접 작성, 발표 중 현재 문장 힌트 표시 | `app/ai/script_summary.py` |
 | 종료 리포트 | 세션 종료 시 집계 리포트 생성(시선 이탈, 속도, 습관어, 대본 일치도) 후 DB 저장 | `app/realtime/aggregator.py`, `app/services/session_service.py` |
 
+면접 연습(로컬 개발 전용, loopback 접속에서만 열림):
+
+| 기능 | 내용 | 구현 위치 |
+|---|---|---|
+| 서류 읽기 | 자기소개서·이력서·포트폴리오(PDF·DOCX·TXT)에서 글자만 뽑음. 파일·전문은 저장·로그하지 않음 | `app/modules/interview/documents.py` |
+| 질문 구성 | 서류 기반 질문(직무·경험)은 로컬 LLM이 만들고, 공통 질문은 질문 은행에서 고름. 두 가지를 묻거나 금지 주제를 묻는 질문은 거르고 한 번 더 만듦 | `app/ai/interview_llm.py`, `app/modules/interview/question_bank.py`, `app/modules/interview/questions.py` |
+| 답변 진행 | 질문을 잠깐 보여 준 뒤 숨기고, 답이 끝난 것으로 판단하면 다음 질문으로 넘어감 | `app/modules/interview/conductor.py` |
+| 추가 질문(2라운드) | 답변에서 평가 항목의 요소(역할, 판단 이유, 배운 점 등)가 드러난 구절을 찾고, 빠진 요소가 있을 때만 그 요소를 물음. 면접당 최대 2개 | `app/ai/interview_llm.py`, `app/modules/interview/follow_ups.py` |
+| 답변 평가 | 질문마다 평가 항목별 0~4등급과 근거 문장(답변 원문에서 그대로 옮김), 개선점을 내고 종합 요약을 만듦 | `app/ai/interview_llm.py`, `app/modules/interview/rubric.py`, `app/modules/interview/evaluation.py` |
+
 로컬 개발 전용 실험 기능(운영 배포에서는 닫힘):
 
 | 기능 | 내용 | 구현 위치 |
 |---|---|---|
 | 맥박 추정(rPPG) | 발표 카메라의 얼굴 영상으로 사전학습 rPPG 모델(EfficientPhys·TS-CAN·PhysFormer)을 CPU에서 추론. 영상·점수는 저장하지 않음 | `app/services/pretrained_pulse.py`, `app/api/v1/pulse.py` |
 
-프론트엔드는 **발표 모드**(대본 + 카메라 + 실시간 패널)와 **면접 모드**(카메라 + 피드백)를
-한 화면에서 토글합니다. 화면은 URL 해시로 나뉩니다.
+프론트엔드는 **발표 모드**(대본 + 카메라 + 실시간 패널)와 **면접 모드**(서류 → 질문 만들기 → 1·2라운드 답변 → 평가 결과)를
+한 화면에서 토글합니다. 지난 면접 결과는 브라우저 저장소에만 최대 10개 남습니다(서류 전문은 남기지 않음). 화면은 URL 해시로 나뉩니다.
 
 | 해시 | 화면 |
 |---|---|
@@ -141,10 +151,13 @@ shasum -a 256 .models/Qwen3-ASR-0.6B-Q8_0.gguf
 # 기대값: 416e10c15b4a3d9002bd337d18fc450233fdf68502b6e10d1379d2789838afd0
 ```
 
-**③ 대본 요약: llama.cpp + Qwen3.5-9B** (요약 버튼을 쓸 때만 필요)
+**③ 로컬 LLM: llama.cpp + Qwen3.5-9B** (대본 요약 버튼과 **면접 모드**에 필요)
 
 - `llama-server` 실행 파일과 라이브러리 → `.models/llama/`
 - `Qwen3.5-9B-Q4_K_M.gguf` (5,680,522,464 bytes, SHA-256 `03b74727…2b7e8`) → `.models/`
+- 면접 모드는 질문 생성, 추가 질문, 답변 평가에 이 모델을 씁니다. 실행 옵션 `--reasoning`, `--fit`,
+  `--chat-template-kwargs`를 쓰므로 최신 llama.cpp가 필요합니다(검증: build 11429, commit `d81235049`).
+  음성 인식과 함께 띄우므로 메모리 16GB 이상을 권장합니다.
 
 **④ 실험 기능용 모델** (선택)
 
@@ -210,6 +223,26 @@ REST 호출(맥박) 주소는 `VITE_API_BASE_URL`로 바꿀 수 있습니다. �
 > 공개 배포에서는 인증 세션 API(`/api/v1/sessions` + `/ws/sessions/{id}`)를 사용해야 하며,
 > 현재 브라우저 UI에는 로그인 화면이 없습니다.
 
+### 5-4. 면접 모드
+
+5-1의 ①~③ 모델과 5-2의 의존성(`pip install -e '.[dev,ai]'`, PDF·DOCX용 `pypdf`·`python-docx` 포함)이 필요합니다.
+`npm run dev:backend`와 `npm run dev`를 띄운 뒤 연습 화면에서 면접 모드로 바꾸고, 서류를 올리거나 붙여 넣은 다음
+**질문 만들기**를 누릅니다. 서류 없이 공통 질문만으로도 연습할 수 있습니다.
+
+| 단계 | 맥(Apple Silicon, 16GB)에서 걸린 시간 |
+|---|---|
+| 질문 만들기(모델 로딩 포함) | 1~2분 |
+| 1라운드가 끝난 뒤 추가 질문 만들기 | 약 30초 |
+| 면접이 끝난 뒤 평가 | 2~3분 |
+
+**질문 고정(시연·리허설용, `APP_ENV=development`에서만 동작)**: 질문 생성을 건너뛰고 JSON 파일의 질문을
+순서대로 씁니다. 파일은 요청마다 다시 읽으므로 서버를 켠 채로 고칠 수 있습니다. 형식과 검사 규칙은
+`app/modules/interview/fixed_questions.py`를 보세요.
+
+```bash
+INTERVIEW_FIXED_QUESTIONS_PATH=path/to/fixed_questions.json npm run dev:backend
+```
+
 ---
 
 ## 6. 환경 변수
@@ -248,6 +281,17 @@ REST 호출(맥박) 주소는 `VITE_API_BASE_URL`로 바꿀 수 있습니다. �
 |---|---|---|
 | `PULSE_ENABLED` | `true` | 맥박 추정 API(`/api/v1/pulse/*`) 사용 여부 |
 | `PULSE_MODEL_DIR` | `.models/pulse` | rPPG ONNX 모델과 manifest 위치 |
+
+**면접 모드** (모델은 `SUMMARY_SERVER_PATH` / `SUMMARY_MODEL_PATH`를 같이 씀)
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `INTERVIEW_FIXED_QUESTIONS_PATH` | 없음 | 질문 고정 JSON 경로. `development`가 아니면 시작을 거부함 |
+| `INTERVIEW_PLAN_TIMEOUT_SECONDS` | 300 | 질문 만들기 전체 제한(최대 600) |
+| `INTERVIEW_FOLLOW_UP_TIMEOUT_SECONDS` | 120 | 라운드 사이 추가 질문 만들기 제한(모델 시작 포함) |
+| `INTERVIEW_EVALUATION_TIMEOUT_SECONDS` | 600 | 답변 평가 전체 제한. 넘으면 남은 질문은 `failed` |
+| `INTERVIEW_DOCUMENT_MAX_CHARS` | 30,000 | 한 번에 올리는 서류 글자 수 합계 |
+| `INTERVIEW_DOCUMENT_MAX_BYTES` / `INTERVIEW_DOCUMENT_MAX_PAGES` | 10 MiB / 50 | 파일 하나의 크기·쪽수 상한 |
 
 **실시간 처리**
 
@@ -337,11 +381,15 @@ WebRTC 경로(`POST /sessions/{id}/webrtc/offer`)도 같은 PCM 규격을 사용
 | `WS` | `/api/v1/ws/practice-demo?protocol=2` | 개발용 데모(loopback + dev 전용) |
 | `GET` | `/api/v1/pulse/model?model_id=…` | 맥박 모델 목록과 준비 상태 |
 | `POST` | `/api/v1/pulse/infer?model_id=…` | 얼굴 영상 패킷(`application/octet-stream`)으로 맥파 추론 |
+| `POST` | `/api/v1/interview/documents` | 면접 서류(PDF·DOCX·TXT)에서 글자 추출 |
+| `POST` | `/api/v1/interview/plans` | 면접 질문 만들기(`Accept: application/x-ndjson`이면 진행 상황 스트리밍) |
+| `GET` | `/api/v1/interview/{id}/evaluation` | 끝난 면접의 답변 평가(NDJSON 스트리밍 가능, 끝난 결과는 다시 보냄) |
+| `DELETE` | `/api/v1/interview/{id}/evaluation` | 진행 중인 평가 취소(모델이 내려간 뒤 응답) |
 | `GET` | `/health/live`, `/health/ready` | 상태 확인 |
 
 모든 오류 응답은 `{"error": {"code", "message", "request_id", "details"}}` 형식입니다.
 
-`/pulse/*`, `/scripts/summarize`, 데모 WebSocket은 로컬 개발 전용입니다.
+`/pulse/*`, `/scripts/summarize`, `/interview/*`, 데모 WebSocket은 로컬 개발 전용입니다.
 판정은 `app/api/local_only.py` 한 곳에서 합니다.
 
 | 엔드포인트 | 허용 `APP_ENV` | 접속 주소 | 브라우저 Origin |
@@ -350,6 +398,7 @@ WebRTC 경로(`POST /sessions/{id}/webrtc/offer`)도 같은 PCM 규격을 사용
 | `/pulse/infer` | `development`, `test` | loopback | `CORS_ORIGINS`에 있어야 함(필수) |
 | `/scripts/summarize` | `development` | loopback | `CORS_ORIGINS`에 있어야 함(필수) |
 | `/ws/practice-demo` | `development` | loopback | 보냈다면 `CORS_ORIGINS`에 있어야 함 |
+| `/interview/*` | `development` (`AI_MODE=local`) | loopback | `CORS_ORIGINS`에 있어야 함(필수). 연습 세션이 돌고 있으면 거절 |
 
 ---
 
@@ -372,6 +421,7 @@ WebRTC 경로(`POST /sessions/{id}/webrtc/offer`)도 같은 PCM 규격을 사용
 
 - 원본 영상·음성, SDP, 토큰, 원문 전사는 **로그와 DB에 저장하지 않습니다**
 - 세션 종료 후 DB에는 집계 리포트만 저장하며, `transcript` 필드는 `null`입니다
+- 면접 서류는 메모리에서 글자만 뽑아 질문 생성에만 쓰고 버립니다(파일·전문을 저장하거나 로그에 남기지 않음). 면접 결과(질문, 답변 전사, 평가)는 서버 메모리에 잠시 머문 뒤 사라지고, 브라우저 저장소에만 최대 10개 남습니다
 - 타임라인·지표는 숫자와 정해진 상태값만 허용해 원문이 섞이지 않게 합니다
 - 실시간 파이프라인의 큐는 소비 즉시 폐기되고, 세션 객체와 함께 사라집니다
 - 운영 배포 시 HTTPS/WSS, 강한 `JWT_SECRET`, 제한된 `CORS_ORIGINS`, TURN 서버가 필요합니다
@@ -408,6 +458,10 @@ node --test tests/
 | `scripts/smoke_updated_service.py` | 실행 중인 로컬 서버에 공개 음성 샘플을 보내 연습 흐름 전체를 확인(카메라·마이크 미사용) |
 | `scripts/prepare-pulse-assets.mjs` | `npm run dev/build` 전에 MediaPipe WASM과 맥박 워커 스크립트를 `public/pulse-assets`에 준비 |
 | `scripts/run-backend.mjs` | `npm run dev:backend`가 쓰는 백엔드 실행기 |
+| `scripts/make_interview_fixtures.py` | 면접 예시 서류(가상 인물, PDF·DOCX·TXT)를 `tests/fixtures/interview/src`에서 만듦. `reportlab` 필요 |
+| `scripts/experiment_interview.py` | 실제 로컬 모델로 질문 만들기·추가 질문·평가 시간 측정 |
+| `scripts/make_interview_answers.py` / `scripts/replay_interview.py` | 예시 답변 음성 만들기(macOS `say`) / 녹음 답변을 실제 면접 흐름(REST + 데모 WebSocket)으로 재생해 측정 |
+| `scripts/interview_quality_*.py` | 면접 품질 실험: 채점 안정성(`stability`), 질문 평가표(`questions`), 추가 질문 평가표(`followups`), 사람과의 채점 일치(`agreement`). `--endpoint`로 이미 떠 있는 llama-server를 쓸 수 있음 |
 
 ---
 
@@ -429,7 +483,8 @@ docker compose up --build
 ## 14. 알려진 제한
 
 - STT·시선의 **실제 정확도**는 현장 검증 전이며, 자동 테스트는 계약·로직만 검증합니다
-- 감정·긴장 추론, 면접 질문 생성, 발음 진단은 구현 범위가 아닙니다
+- 감정·긴장 추론, 발음 진단은 구현 범위가 아닙니다
+- 면접 질문·추가 질문·평가는 로컬 9B 모델의 판단입니다. 자동 실험만 했고 사람 평가와의 일치는 검증하지 않았습니다. 추가 질문은 이미 답한 내용을 다시 묻지 않도록 보수적으로 만들어, 실제로 빠진 요소(특히 판단 이유)를 놓칠 수 있습니다. 실험 기록은 [면접 작업 계획](docs/superpowers/plans/2026-11-24-interview-mode.md) 단계 8에 있습니다
 - 속도·음량 변화 감지는 세션 내부에서만 쓰이고 화면·DB·로그에 노출하지 않습니다
 - CPU 전용·다중 사용자 동시 세션·공개 배포 튜닝은 범위 밖입니다
 - 세션마다 모델을 다시 로딩하므로 시작 비용이 있습니다(메모리 회수를 위한 의도된 동작)
@@ -447,6 +502,7 @@ docker compose up --build
 - 실험 기능: [사전학습 맥박 추정](docs/pretrained-presentation-pulse.md) · [UBFC 맥박 모델](docs/ubfc-pulse-update.md) ·
   [POS 맥박 실험](docs/pulse-experiment.md) · [얼굴 특징](docs/face-features.md) ·
   [음성 전달력](docs/voice-delivery-affect.md) · [Windows 로컬 실행](docs/windows-local-update.md)
+- 면접 모드: [설계](docs/superpowers/specs/2026-11-24-interview-mode-design.md) · [작업 계획과 실험 기록](docs/superpowers/plans/2026-11-24-interview-mode.md)
 - [설계 문서](docs/superpowers/specs/) · [작업 계획](docs/superpowers/plans/)
 
 ## 라이선스
