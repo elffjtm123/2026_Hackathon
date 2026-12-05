@@ -243,6 +243,9 @@ REST 호출(맥박) 주소는 `VITE_API_BASE_URL`로 바꿀 수 있습니다. �
 INTERVIEW_FIXED_QUESTIONS_PATH=path/to/fixed_questions.json npm run dev:backend
 ```
 
+**시연 영상 자료**: [docs/interview-demo/](docs/interview-demo/)에 가상 지원자 서류, 고정 질문, 녹화 대본이 있습니다.
+준비 절차는 AI 에이전트가 그대로 따라 할 수 있게 [docs/interview-demo/README.md](docs/interview-demo/README.md)에 정리했습니다.
+
 ---
 
 ## 6. 환경 변수
