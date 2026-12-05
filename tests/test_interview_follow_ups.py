@@ -48,15 +48,20 @@ def answered(question: PlannedQuestion, text: str, voiced_ms: int = 9000) -> Ite
     )
 
 
+# A phrase copied from the test answers: a gap only counts as present when it appears there.
+ALL_PRESENT = {g.value: "검출 모델을" for g in GapType}
+
+
 def reply(
     gap: str,
     quote: str = "검출 모델을 학습시키고",
     question: str = "그 방법을 고른 이유는?",
-    missing: list[str] | None = None,
+    present: dict[str, str] | None = None,
 ):
-    if missing is None:
-        missing = [] if gap == "none" else [gap]
-    return {"missing_gaps": missing, "gap_type": gap, "answer_quote": quote, "question": question}
+    """A canned reply. By default every gap shows up in the answer except the chosen one."""
+    if present is None:
+        present = {g.value: "" if g.value == gap else ALL_PRESENT[g.value] for g in GapType}
+    return {"present": present, "gap_type": gap, "answer_quote": quote, "question": question}
 
 
 class RecordingSession(FakeSession):
@@ -127,38 +132,105 @@ async def test_the_reply_may_only_choose_a_gap_allowed_for_the_question() -> Non
     assert "result_check" not in situational_enum and "learning" not in situational_enum
 
 
-async def test_the_schema_lists_the_missing_gaps_first_with_the_allowed_values_only() -> None:
+async def test_the_schema_asks_where_each_allowed_gap_shows_up_before_choosing() -> None:
     session = RecordingSession({"follow_up": reply("reasoning")})
     await run(session, [answered(main_question(), I_ANSWER)])
     schema = session.schemas[0]
-    assert list(schema["properties"]) == ["missing_gaps", "gap_type", "answer_quote", "question"]
-    assert schema["required"][0] == "missing_gaps"
-    missing = schema["properties"]["missing_gaps"]
+    assert list(schema["properties"]) == ["present", "gap_type", "answer_quote", "question"]
+    assert schema["required"][0] == "present"
+    present = schema["properties"]["present"]
     allowed = [v for v in schema["properties"]["gap_type"]["enum"] if v != "none"]
-    assert missing["type"] == "array" and missing["uniqueItems"] is True
-    assert (
-        missing["items"]["enum"] == allowed and "none" in schema["properties"]["gap_type"]["enum"]
-    )
+    assert list(present["properties"]) == allowed and present["required"] == allowed
+    assert present["additionalProperties"] is False
+    assert all(p == {"type": "string", "maxLength": 40} for p in present["properties"].values())
 
 
-async def test_none_with_a_non_empty_missing_list_is_retried() -> None:
-    contradictory = reply("none", quote="", question="", missing=["reasoning"])
+async def test_a_complete_answer_gets_no_llm_follow_up_whatever_gap_type_says() -> None:
+    session = FakeSession({"follow_up": reply("reasoning", present=ALL_PRESENT)})
+    assert await run(session, [answered(main_question(), I_ANSWER)]) == []
+    assert session.seeds == [42]
+
+
+async def test_a_blank_phrase_counts_as_missing() -> None:
+    blank = ALL_PRESENT | {"reasoning": "   "}
+    session = FakeSession({"follow_up": reply("reasoning", present=blank)})
+    (child,) = await run(session, [answered(main_question(), I_ANSWER)])
+    assert child.subtype == "reasoning"
+
+
+async def test_a_phrase_not_in_the_answer_counts_as_missing() -> None:
+    invented = ALL_PRESENT | {"reasoning": "아무도 말하지 않습니다"}
+    session = FakeSession({"follow_up": reply("reasoning", present=invented)})
+    (child,) = await run(session, [answered(main_question(), I_ANSWER)])
+    assert child.subtype == "reasoning"
+
+
+async def test_a_truncated_verbatim_phrase_counts_as_present() -> None:
+    prefix = ALL_PRESENT | {"reasoning": "서버에 올려서 성능을 확"}
+    session = FakeSession({"follow_up": reply("reasoning", present=prefix)})
+    assert await run(session, [answered(main_question(), I_ANSWER)]) == []
+
+
+async def test_none_while_something_is_missing_is_retried() -> None:
+    contradictory = reply("none", quote="", question="", present=ALL_PRESENT | {"reasoning": ""})
     session = FakeSession({"follow_up": [contradictory, reply("reasoning")]})
     (child,) = await run(session, [answered(main_question(), I_ANSWER)])
     assert child.subtype == "reasoning"
     assert session.seeds == [42, 43]
 
 
-async def test_a_gap_that_is_not_in_the_missing_list_is_retried() -> None:
-    inconsistent = reply("concrete_example", missing=["reasoning"])
+async def test_a_gap_the_model_marked_present_is_retried() -> None:
+    inconsistent = reply("concrete_example", present=ALL_PRESENT | {"reasoning": ""})
     session = FakeSession({"follow_up": [inconsistent, reply("reasoning")]})
     (child,) = await run(session, [answered(main_question(), I_ANSWER)])
     assert child.subtype == "reasoning"
     assert session.seeds == [42, 43]
 
 
+async def test_a_gap_marked_present_never_feeds_the_fixed_sentence() -> None:
+    inconsistent = reply("concrete_example", present=ALL_PRESENT | {"reasoning": ""})
+    session = FakeSession({"follow_up": [inconsistent, inconsistent]})
+    (child,) = await run(session, [answered(main_question(), I_ANSWER)])
+    assert child.subtype == "reasoning"  # the missing one, never the marked-present gap
+
+
+TWO_MISSING = ALL_PRESENT | {"learning": "", "reasoning": ""}  # learning comes first in priority
+
+
+async def test_a_lower_priority_missing_gap_is_retried_until_the_top_one_is_chosen() -> None:
+    session = FakeSession(
+        {
+            "follow_up": [
+                reply("reasoning", present=TWO_MISSING),
+                reply("learning", present=TWO_MISSING),
+            ]
+        }
+    )
+    (child,) = await run(session, [answered(main_question(), I_ANSWER)])
+    assert child.subtype == "learning"
+    assert session.seeds == [42, 43]
+    first, second = (prompt for _, prompt in session.calls)
+    assert "learning" in second[len(first) :]  # the hint names the expected gap
+
+
+async def test_when_both_attempts_skip_the_top_missing_gap_the_fixed_sentence_asks_it() -> None:
+    wrong = reply("reasoning", present=TWO_MISSING)
+    session = FakeSession({"follow_up": [wrong, wrong]})
+    (child,) = await run(session, [answered(main_question(), I_ANSWER)])
+    assert child.subtype == "learning" and child.text == fallback_question_text(GapType.LEARNING)
+    assert child.source_quote is None
+
+
+async def test_the_latest_reply_wins_over_a_gap_seen_in_an_earlier_attempt() -> None:
+    stale = reply("concrete_example", quote="답변에 없는 문장")
+    session = FakeSession({"follow_up": [stale, reply("reasoning", present=ALL_PRESENT)]})
+    assert await run(session, [answered(main_question(), I_ANSWER)]) == []
+    assert session.seeds == [42, 43]
+
+
 async def test_a_gap_outside_the_allowed_set_is_retried() -> None:
-    session = FakeSession({"follow_up": [reply("core_task"), reply("reasoning")]})
+    outside = reply("core_task", present=ALL_PRESENT | {"core_task": "", "reasoning": ""})
+    session = FakeSession({"follow_up": [outside, reply("reasoning")]})
     (child,) = await run(session, [answered(main_question(), I_ANSWER)])
     assert child.subtype == "reasoning"
     assert session.seeds == [42, 43]
@@ -218,12 +290,12 @@ async def test_a_failing_call_uses_the_rule_gap_sentence_or_gives_up() -> None:
 
 
 async def test_no_gap_means_no_follow_up() -> None:
-    session = FakeSession({"follow_up": reply("none", quote="", question="")})
+    session = FakeSession({"follow_up": reply("none", quote="", question="", present=ALL_PRESENT)})
     assert await run(session, [answered(main_question(), I_ANSWER)]) == []
 
 
 async def test_a_rule_signal_survives_the_model_finding_no_gap() -> None:
-    session = FakeSession({"follow_up": reply("none", quote="", question="")})
+    session = FakeSession({"follow_up": reply("none", quote="", question="", present=ALL_PRESENT)})
     (child,) = await run(session, [answered(main_question(), WE_ANSWER)])
     assert child.subtype == "own_role" and child.text == fallback_question_text(GapType.OWN_ROLE)
     assert "own_role" in session.calls[0][1]  # the signal is part of the prompt

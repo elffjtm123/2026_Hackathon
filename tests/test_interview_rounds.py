@@ -11,7 +11,7 @@ from app.modules.interview.composition import TurnRules
 from app.modules.interview.plan import InterviewPlan
 from app.modules.interview.questions import PlannedQuestion, RubricItem
 from app.modules.speech.segments import SpeechSegmenter
-from tests.test_interview_follow_ups import reply
+from tests.test_interview_follow_ups import ALL_PRESENT, reply
 from tests.test_interview_llm import FakeLlm, FakeSession
 from tests.test_interview_session import URL, completed, recv, start_data, until
 from tests.test_session_flow import send_v2
@@ -164,7 +164,7 @@ def test_both_rounds_run_in_one_session_with_the_break_between(client, fast) -> 
 
 def test_no_follow_ups_ends_the_interview_after_round_one(client, fast) -> None:
     interview_id = make_plan(client)
-    session = FakeSession({"follow_up": reply("none", quote="", question="")})
+    session = FakeSession({"follow_up": reply("none", quote="", question="", present=ALL_PRESENT)})
     use_llm(client, session)
     with client.websocket_connect(URL) as ws:
         send_v2(ws, "session.start", 1, data=start_data(interview_id, ["q1"]))

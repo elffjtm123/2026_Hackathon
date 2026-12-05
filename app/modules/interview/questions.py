@@ -124,7 +124,7 @@ def find_banned_topic(text: str) -> str | None:
     return None
 
 
-# Nouns a question asks for ("역할", "배운 점"). Two of them joined by 과/와 and both
+# Nouns a question asks for ("역할", "배운 점"). Two of them joined by 과/와/이나 and both
 # answered by the same ask word means two asks in one question.
 _ASK_NOUN = (
     r"(?:이유|까닭|사례|과정|역할|기여|작업|행동|노력|배운\s?점|깨달은\s?점|느낀\s?점|계기|기준|결과"
@@ -134,7 +134,7 @@ _ASK_NOUN = (
 _LINKER = r"(?:(?:그|이를\s?통해|그\s?과정에서|새로|그때|직접)\s+){0,2}"
 _ASK_WORD = r"(?:무엇|어떻게|어떤|말씀|설명)"
 _TWO_ASK_NOUNS = re.compile(
-    rf"{_ASK_NOUN}\s?(?:과|와|및|그리고)\s?{_LINKER}{_ASK_NOUN}\s?(?:은|는|을|를|이|가)\s?{_ASK_WORD}"
+    rf"{_ASK_NOUN}\s?(?:과|와|및|그리고|이나|나)\s?{_LINKER}{_ASK_NOUN}\s?(?:은|는|을|를|이|가)\s?{_ASK_WORD}"
 )
 # "무엇이며 어떻게 ..." : an interrogative clause joined to a second one, with or without a
 # comma after the connective, and up to three words before the second one
