@@ -151,6 +151,49 @@ test('the script progress bar scales instead of resizing', async () => {
   assert.doesNotMatch(html, /style="width/);
 });
 
+const guideAt = async (currentTokenIndex) => {
+  const { KaraokeGuide } = await load('/src/features/practice/components/KaraokeGuide.tsx');
+  return renderToStaticMarkup(createElement(KaraokeGuide, { script: '첫 문장입니다. 다음 문장을 읽습니다.', timeLimitSeconds: 60,
+    elapsedSeconds: 5, karaokeEnabled: true, keywordHintEnabled: false,
+    progress: { current_token_index: currentTokenIndex, current_sentence_index: 0, progress_ratio: 0.4, alignment_status: 'matched' } }));
+};
+
+test('a finished sentence hands the guide over to the next sentence to read', async () => {
+  const html = await guideAt(1);
+  assert.match(html, /다음/);
+  assert.match(html, /읽습니다\./);
+  assert.doesNotMatch(html, /첫/);
+});
+
+test('the guide keeps the sentence being read until its last word is recognized', async () => {
+  const html = await guideAt(0);
+  assert.match(html, /class="current">첫</);
+  assert.doesNotMatch(html, /<span[^>]*>다음/, 'the next sentence is only a preview, not the line being read');
+});
+
+test('the summary hint also moves on once a sentence is finished', async () => {
+  const { KaraokeGuide } = await load('/src/features/practice/components/KaraokeGuide.tsx');
+  const html = renderToStaticMarkup(createElement(KaraokeGuide, { script: '첫 문장입니다. 다음 문장을 읽습니다.', timeLimitSeconds: 60,
+    elapsedSeconds: 5, karaokeEnabled: true, keywordHintEnabled: true, sentenceHints: { 0: '첫 힌트', 1: '둘째 힌트' },
+    progress: { current_token_index: 1, current_sentence_index: 0, progress_ratio: 0.4, alignment_status: 'matched' } }));
+  assert.match(html, /둘째 힌트/);
+});
+
+test('the sentence after the one being read is previewed below it', async () => {
+  const html = await guideAt(0);
+  assert.match(html, /<p class="karaoke-next">다음 문장을 읽습니다\.<\/p>/);
+});
+
+test('no preview is shown while the last sentence is on screen', async () => {
+  const html = await guideAt(1);
+  assert.doesNotMatch(html, /karaoke-next/);
+});
+
+test('the last sentence stays on screen once the whole script is read', async () => {
+  const html = await guideAt(4);
+  assert.match(html, /class="current">읽습니다\.</);
+});
+
 test('the top bar carries the wordmark with unchanged mode and action labels', async () => {
   const { SessionControls } = await load('/src/features/practice/components/SessionControls.tsx');
   const html = renderToStaticMarkup(createElement(SessionControls, { mode: 'presentation', isRunning: false, isStarting: false,

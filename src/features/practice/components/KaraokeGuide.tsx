@@ -31,23 +31,33 @@ export function KaraokeGuide({
   const actualPercent = Math.round((progress?.progress_ratio ?? 0) * 100);
   const remainingSeconds = Math.max(0, timeLimitSeconds - elapsedSeconds);
 
+  const endsSentence = (index: number) => /[.!?。！？]+$/.test(plan.timeline[index]?.text ?? "");
+  // Once the last word of a sentence is recognized there is nothing left to read in it, so the
+  // guide shows the next sentence; otherwise the presenter would wait for a line that never comes.
+  const finishedSentence = currentIndex >= 0 && endsSentence(currentIndex) && currentIndex + 1 < plan.timeline.length;
+  const shownIndex = finishedSentence ? currentIndex + 1 : currentIndex;
   let lastSentenceEnd = -1;
-  for (let index = 0; index < currentIndex; index += 1) {
-    if (/[.!?。！？]+$/.test(plan.timeline[index]?.text ?? "")) {
+  for (let index = 0; index < shownIndex; index += 1) {
+    if (endsSentence(index)) {
       lastSentenceEnd = index;
     }
   }
   const sentenceStart = Math.max(0, lastSentenceEnd + 1);
   const sentenceEndOffset = plan.timeline
-    .slice(Math.max(0, currentIndex))
+    .slice(Math.max(0, shownIndex))
     .findIndex((item) => /[.!?。！？]+$/.test(item.text));
   const sentenceEnd =
-    sentenceEndOffset >= 0 ? Math.max(0, currentIndex) + sentenceEndOffset + 1 : plan.timeline.length;
+    sentenceEndOffset >= 0 ? Math.max(0, shownIndex) + sentenceEndOffset + 1 : plan.timeline.length;
   const sentenceTokens = plan.timeline.slice(
     sentenceStart,
     Math.min(plan.timeline.length, sentenceEnd)
   );
-  const hint = sentenceHints[progress?.current_sentence_index ?? 0]?.trim();
+  const nextEndOffset = plan.timeline.slice(sentenceEnd).findIndex((item) => endsSentence(item.index));
+  const nextSentence = plan.timeline
+    .slice(sentenceEnd, nextEndOffset >= 0 ? sentenceEnd + nextEndOffset + 1 : plan.timeline.length)
+    .map((item) => item.text)
+    .join(" ");
+  const hint = sentenceHints[(progress?.current_sentence_index ?? 0) + (finishedSentence ? 1 : 0)]?.trim();
   const guideStatus = currentIndex >= 0
     ? progress?.alignment_status === 'uncertain' ? '정렬 불확실, 마지막 위치 유지' : '대본 위치 확인'
     : phase === 'preparing' ? '모델 준비 중, 첫 문장 미리보기'
@@ -91,6 +101,7 @@ export function KaraokeGuide({
           )}
         </div>
       )}
+      {!keywordHintEnabled && nextSentence ? <p className="karaoke-next">{nextSentence}</p> : null}
       <p className="karaoke-status">{guideStatus}</p>
       <div className="karaoke-stats">
         <span>실제 진행 {actualPercent}%</span>
