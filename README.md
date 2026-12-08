@@ -223,6 +223,9 @@ REST 호출(맥박) 주소는 `VITE_API_BASE_URL`로 바꿀 수 있습니다. �
 > 공개 배포에서는 인증 세션 API(`/api/v1/sessions` + `/ws/sessions/{id}`)를 사용해야 하며,
 > 현재 브라우저 UI에는 로그인 화면이 없습니다.
 
+**발표 시연 영상 자료**: [docs/presentation-demo/](docs/presentation-demo/)에 발표 대본과 녹화 대본이 있습니다.
+준비 절차는 AI 에이전트가 그대로 따라 할 수 있게 [docs/presentation-demo/README.md](docs/presentation-demo/README.md)에 정리했습니다.
+
 ### 5-4. 면접 모드
 
 5-1의 ①~③ 모델과 5-2의 의존성(`pip install -e '.[dev,ai]'`, PDF·DOCX용 `pypdf`·`python-docx` 포함)이 필요합니다.
@@ -505,6 +508,7 @@ docker compose up --build
 - 실험 기능: [사전학습 맥박 추정](docs/pretrained-presentation-pulse.md) · [UBFC 맥박 모델](docs/ubfc-pulse-update.md) ·
   [POS 맥박 실험](docs/pulse-experiment.md) · [얼굴 특징](docs/face-features.md) ·
   [음성 전달력](docs/voice-delivery-affect.md) · [Windows 로컬 실행](docs/windows-local-update.md)
+- 시연 영상 자료: [발표](docs/presentation-demo/README.md) · [면접](docs/interview-demo/README.md)
 - 면접 모드: [설계](docs/superpowers/specs/2026-11-24-interview-mode-design.md) · [작업 계획과 실험 기록](docs/superpowers/plans/2026-11-24-interview-mode.md)
 - [설계 문서](docs/superpowers/specs/) · [작업 계획](docs/superpowers/plans/)
 
